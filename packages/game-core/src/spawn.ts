@@ -1,9 +1,9 @@
 import type { Rect } from './types';
 
 // Caster stand positions around the arena. The bottom-center of the
-// screen belongs to the ability bar, so no spawn point may sit inside
-// the HUD footprint (inflated by SPAWN_HUD_MARGIN for the token and
-// its name label).
+// screen belongs to the ability bar and the top strip belongs to the
+// score HUD, so no spawn point may sit inside any HUD footprint
+// (inflated by SPAWN_HUD_MARGIN for the token and its name label).
 
 export interface SpawnPoint {
   /** Where the caster stands. */
@@ -27,12 +27,12 @@ function insideInflated(x: number, y: number, rect: Rect, margin: number): boole
 }
 
 /**
- * Stand positions for casters: four corners, top-center, left/right
- * midpoints, and two bottom positions offset from center. Any
- * candidate landing inside the inflated HUD rect is dropped.
+ * Stand positions for casters: four corners, left/right midpoints,
+ * and top/bottom positions offset from center (the top-center and
+ * bottom-center belong to the HUD). Any candidate landing inside an
+ * inflated HUD rect is dropped.
  */
-export function casterSpawnPoints(arena: Rect, hudRect: Rect): SpawnPoint[] {
-  const cx = arena.x + arena.w / 2;
+export function casterSpawnPoints(arena: Rect, hudRects: Rect[]): SpawnPoint[] {
   const cy = arena.y + arena.h / 2;
   const left = arena.x + 80;
   const right = arena.x + arena.w - 80;
@@ -45,7 +45,18 @@ export function casterSpawnPoints(arena: Rect, hudRect: Rect): SpawnPoint[] {
     { x: right, y: top + 25, fromX: arena.x + arena.w + off, fromY: arena.y - off },
     { x: left, y: bottom - 25, fromX: arena.x - off, fromY: arena.y + arena.h + off },
     { x: right, y: bottom - 25, fromX: arena.x + arena.w + off, fromY: arena.y + arena.h + off },
-    { x: cx, y: top, fromX: cx, fromY: arena.y - off },
+    {
+      x: arena.x + arena.w * 0.27,
+      y: top + 15,
+      fromX: arena.x + arena.w * 0.27,
+      fromY: arena.y - off,
+    },
+    {
+      x: arena.x + arena.w * 0.73,
+      y: top + 15,
+      fromX: arena.x + arena.w * 0.73,
+      fromY: arena.y - off,
+    },
     {
       x: arena.x + arena.w * 0.27,
       y: bottom,
@@ -62,5 +73,7 @@ export function casterSpawnPoints(arena: Rect, hudRect: Rect): SpawnPoint[] {
     { x: right + 25, y: cy, fromX: arena.x + arena.w + off, fromY: cy },
   ];
 
-  return candidates.filter((p) => !insideInflated(p.x, p.y, hudRect, SPAWN_HUD_MARGIN));
+  return candidates.filter(
+    (p) => !hudRects.some((r) => insideInflated(p.x, p.y, r, SPAWN_HUD_MARGIN)),
+  );
 }

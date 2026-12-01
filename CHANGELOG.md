@@ -3,6 +3,17 @@
 All notable changes to jukelab are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.1.1] - 2026-12-01
+
+### Fixed
+
+- Casters no longer spawn at top-center over the score HUD: top
+  spawns are offset left/right like the bottom ones, and spawn
+  filtering now excludes the top HUD strip as well as the ability
+  bar (with unit tests pinning both exclusions).
+- Enemy tokens and name labels no longer ghost through the defeat
+  screen's translucent backdrop: casters hide when the run ends.
+
 ## [2.1.0] - 2026-12-01
 
 ### Changed

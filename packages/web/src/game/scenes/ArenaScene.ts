@@ -30,7 +30,7 @@ import {
   CASTER_LIFETIME,
   FLASH_COOLDOWN,
   FLASH_RANGE,
-  HUD_RECT,
+  HUD_RECTS,
   INVULN_SECONDS,
   MAX_HP,
   PLAYER_RADIUS,
@@ -266,7 +266,7 @@ export class ArenaScene extends Phaser.Scene {
       .setDepth(DEPTH.player)
       .setVisible(false);
 
-    this.spawnPoints = casterSpawnPoints(ARENA, HUD_RECT);
+    this.spawnPoints = casterSpawnPoints(ARENA, HUD_RECTS);
     this.setupInput();
 
     store.registerController({
@@ -2100,8 +2100,13 @@ export class ArenaScene extends Phaser.Scene {
         c.windup = null;
       }
       this.resetCastVisuals(c);
+      // The defeat backdrop is translucent; caster tokens and name
+      // labels must not ghost through it.
+      c.container.setVisible(false);
     }
     for (const p of [...this.projectiles]) this.removeProjectile(p);
+    for (const f of this.floaters) f.destroy();
+    this.floaters = [];
 
     // The champion behind the most hits backs the defeat screen.
     let topHitter: ChampionId | null = null;
