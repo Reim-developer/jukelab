@@ -309,7 +309,7 @@ export class BootScene extends Phaser.Scene {
       ];
       for (const [bx, by, br] of blobs) {
         const grad = ctx.createRadialGradient(bx, by, 0, bx, by, br);
-        grad.addColorStop(0, 'rgba(255,255,255,0.55)');
+        grad.addColorStop(0, 'rgba(255,255,255,0.75)');
         grad.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = grad;
         ctx.beginPath();

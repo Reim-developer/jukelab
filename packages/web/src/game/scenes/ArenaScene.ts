@@ -1105,7 +1105,7 @@ export class ArenaScene extends Phaser.Scene {
       .setDepth(DEPTH.telegraph)
       .setVisible(false);
     const line = this.add
-      .rectangle(0, 0, 1100, 3, 0xff5b6e, 0.3)
+      .rectangle(0, 0, 1100, 4, 0xff5b6e, 0.4)
       .setOrigin(0, 0.5)
       .setDepth(DEPTH.telegraph)
       .setVisible(false);
@@ -1227,7 +1227,7 @@ export class ArenaScene extends Phaser.Scene {
           this.drawAoeTelegraph(w, progress);
         } else {
           caster.telegraphBand.setAlpha(0.05 + 0.11 * progress);
-          caster.telegraphLine.setAlpha(0.25 + 0.65 * progress);
+          caster.telegraphLine.setAlpha(0.35 + 0.6 * progress);
         }
         if (w.t <= 0) {
           if (w.skill.kind === 'aoe') this.blastAoe(caster);
@@ -1339,7 +1339,7 @@ export class ArenaScene extends Phaser.Scene {
       caster.telegraphLine
         .setPosition(cx, cy)
         .setRotation(angle)
-        .setSize(skill.range, 3)
+        .setSize(skill.range, 4)
         .setVisible(true);
     }
 
@@ -1488,31 +1488,32 @@ export class ArenaScene extends Phaser.Scene {
         return {
           texture: 'spark',
           config: {
-            speed: { min: 5, max: 35 },
-            lifespan: 400,
+            speed: { min: 8, max: 45 },
+            lifespan: 520,
             quantity: 1,
-            frequency: 16,
-            maxParticles: 48,
-            scale: { start: 0.6, end: 0 },
-            alpha: { start: 0.85, end: 0 },
+            frequency: 10,
+            maxParticles: 56,
+            scale: { start: 0.85, end: 0 },
+            alpha: { start: 0.95, end: 0 },
             tint: [0xfff3c4, 0xf5d76e],
             blendMode: 'ADD',
           },
         };
       case 'MorganaQ':
         // Dark smoke that grows and curls upward; normal blending so
-        // it reads as shadow, not light.
+        // it reads as shadow, not light. Dense and opaque enough to
+        // read as a trail, still below the telegraph layer.
         return {
           texture: 'smoke',
           config: {
-            speed: { min: 5, max: 22 },
-            lifespan: 680,
+            speed: { min: 4, max: 18 },
+            lifespan: 760,
             quantity: 1,
-            frequency: 34,
-            maxParticles: 34,
-            scale: { start: 0.7, end: 1.5 },
-            alpha: { start: 0.5, end: 0 },
-            tint: [0x4a235a, 0x7d3c98, 0x9b59b6],
+            frequency: 20,
+            maxParticles: 44,
+            scale: { start: 0.95, end: 2.0 },
+            alpha: { start: 0.7, end: 0 },
+            tint: [0x5e2b97, 0x8e44ad, 0xbb8fce],
             gravityY: -24,
             blendMode: 'NORMAL',
           },
@@ -1540,12 +1541,12 @@ export class ArenaScene extends Phaser.Scene {
           texture: 'heart',
           config: {
             speed: { min: 5, max: 30 },
-            lifespan: returning ? 460 : 380,
+            lifespan: returning ? 540 : 460,
             quantity: 1,
-            frequency: returning ? 14 : 24,
-            maxParticles: returning ? 52 : 36,
-            scale: { start: returning ? 0.6 : 0.5, end: 0 },
-            alpha: { start: 0.9, end: 0 },
+            frequency: returning ? 10 : 16,
+            maxParticles: returning ? 60 : 44,
+            scale: { start: returning ? 1.05 : 0.85, end: 0.15 },
+            alpha: { start: 1.0, end: 0 },
             rotate: { min: -30, max: 30 },
             tint: returning ? [0xffffff, 0xffc2e2, 0xff9ad5] : [0xff9ad5, 0xff6fb5],
             blendMode: 'ADD',
@@ -1693,7 +1694,7 @@ export class ArenaScene extends Phaser.Scene {
 
   /** Xerath W: a jagged lightning column with electric sparks. */
   private xerathBolt(x: number, y: number, radius: number): void {
-    this.groundGlow(x, y, 0x3498db, radius * 2.6, 600);
+    this.groundGlow(x, y, 0x3498db, radius * 2.6, 950);
     const bolt = this.add.graphics().setDepth(DEPTH.impact);
     this.fxObjects.add(bolt);
     const topY = Math.max(6, y - 270);
@@ -1730,17 +1731,19 @@ export class ArenaScene extends Phaser.Scene {
     };
     const state = { a: 1 };
     drawBolt(1);
+    // Ease-in keeps the column bright through the first ~150ms, then
+    // drops it; total visible strike is ~340ms.
     this.tweens.add({
       targets: state,
       a: 0,
-      duration: 240,
-      ease: 'Cubic.easeOut',
-      onUpdate: () => drawBolt(state.a * rand(0.7, 1)),
+      duration: 340,
+      ease: 'Quad.easeIn',
+      onUpdate: () => drawBolt(state.a * rand(0.75, 1)),
       onComplete: () => this.destroyFxObject(bolt),
     });
     this.burstFx('sparkle', x, y, 16, {
       speed: { min: 60, max: 240 },
-      lifespan: 320,
+      lifespan: 420,
       scale: { start: 0.55, end: 0 },
       rotate: { min: 0, max: 360 },
       tint: [0xbfe6ff, 0xffffff, 0x3498db],
@@ -1749,7 +1752,7 @@ export class ArenaScene extends Phaser.Scene {
     this.burstFx('dot', x, y, 14, {
       angle: { min: 230, max: 310 },
       speed: { min: 120, max: 300 },
-      lifespan: 380,
+      lifespan: 480,
       scale: { start: 0.8, end: 0 },
       tint: [0xbfe6ff, 0xffffff],
       gravityY: 200,

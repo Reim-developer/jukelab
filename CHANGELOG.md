@@ -3,6 +3,20 @@
 All notable changes to jukelab are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.2.1] - 2026-12-01
+
+### Fixed
+
+- Visual tuning from a 29-run spot-check: Morgana's smoke trail,
+  Lux's light motes and Ahri's heart trail were too faint to read
+  in play — all three are now denser, larger and more opaque
+  (trails still render below telegraphs, so indicators stay
+  readable). Xerath's lightning column now stays visible for
+  ~340 ms instead of vanishing within ~150 ms, with a longer
+  ground scorch. Telegraph aim lines are 1 px thicker and
+  brighter so they read over grass, stone and river alike. No
+  gameplay numbers changed.
+
 ## [2.2.0] - 2026-12-01
 
 ### Added
