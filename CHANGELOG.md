@@ -3,6 +3,27 @@
 All notable changes to jukelab are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.2.0] - 2026-12-01
+
+### Added
+
+- Desktop app for Windows, macOS and Linux (Electron shell around
+  the same web build), published as installers on GitHub Releases
+  from version tags: NSIS installer, universal dmg, AppImage and
+  deb. Single-instance window at the game's native 1280x720, F11
+  fullscreen, native menu. The app works offline after the first
+  launch — Data Dragon icons and splash art persist in the local
+  cache, and a first launch without network uses fallback tokens.
+  Builds are unsigned for now, so Windows SmartScreen and macOS
+  Gatekeeper warn on first run.
+
+### Fixed
+
+- The resolved Data Dragon version is remembered between launches,
+  so cached icon URLs keep hitting when offline; icon loading also
+  has a 10-second cap so a stalled CDN can no longer hang the boot
+  screen.
+
 ## [2.1.1] - 2026-12-01
 
 ### Fixed

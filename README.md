@@ -45,6 +45,18 @@ from tier 3 casters sometimes combo a second cast at your new
 position. Casters aim with a lead based on your current movement, so
 running in a straight line is not a free dodge.
 
+## Desktop app
+
+Prefer a window of its own? Download the installer for Windows,
+macOS or Linux from
+[GitHub Releases](https://github.com/Reim-developer/jukelab/releases).
+It is the same game (F11 toggles fullscreen), and it works offline
+after the first launch: champion icons and splash art are cached on
+your machine, and gameplay never needs a network connection. The
+builds are not code-signed yet, so Windows SmartScreen may warn
+(choose "More info", then "Run anyway") and macOS may ask you to
+right-click the app and choose Open the first time.
+
 ## Development
 
 ```bash
@@ -52,6 +64,8 @@ npm install        # install dependencies (run at the repo root)
 npm run dev        # start the dev server
 npm test           # unit tests
 npm run build      # production build
+npm run dev:desktop    # run the desktop app
+npm run build:desktop  # desktop installers for this OS
 ```
 
 ## Assets and licensing

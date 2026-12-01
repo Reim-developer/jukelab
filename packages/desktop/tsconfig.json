@@ -1,0 +1,1 @@
+{"compilerOptions":{"module":"CommonJS","moduleResolution":"Node10","outDir":"dist","rootDir":"src","types":["node"],"verbatimModuleSyntax":false},"extends":"../../tsconfig.base.json","include":["src"]}

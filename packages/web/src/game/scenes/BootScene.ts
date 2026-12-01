@@ -51,12 +51,20 @@ export class BootScene extends Phaser.Scene {
       }
     }
 
-    this.load.once('complete', () => {
+    // 'complete' fires even when individual files fail, but a stalled
+    // connection must not hang the boot: after 10s, proceed with
+    // whatever arrived and let the fallbacks cover the rest.
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
       this.buildTextures();
       label.destroy();
       store.setPhaserReady(true);
       this.scene.start('Arena');
-    });
+    };
+    this.load.once('complete', finish);
+    this.time.delayedCall(10_000, finish);
     this.load.start();
   }
 

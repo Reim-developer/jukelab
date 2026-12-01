@@ -8,23 +8,43 @@ export const FALLBACK_VERSION = '16.23.1';
 
 let cachedVersion: Promise<string> | null = null;
 
-/** Latest Data Dragon version, or the pinned fallback when offline. */
+const VERSION_STORAGE_KEY = 'jukelab:ddragon-version';
+
+/** Version resolved on a previous launch, if any. Icon URLs embed
+ *  the version, so reusing it offline keeps the browser's HTTP cache
+ *  (desktop app: the userData cache) hitting the same URLs. */
+function storedVersion(): string | null {
+  try {
+    return localStorage.getItem(VERSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Latest Data Dragon version; offline, the last resolved version
+ *  (so cached icons still hit), else the pinned fallback. */
 export function getDdragonVersion(): Promise<string> {
   if (!cachedVersion) {
     cachedVersion = (async () => {
+      const offline = storedVersion() ?? FALLBACK_VERSION;
       try {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 4000);
         const res = await fetch(VERSIONS_URL, { signal: ctrl.signal });
         clearTimeout(timer);
-        if (!res.ok) return FALLBACK_VERSION;
+        if (!res.ok) return offline;
         const versions: unknown = await res.json();
         if (Array.isArray(versions) && typeof versions[0] === 'string') {
+          try {
+            localStorage.setItem(VERSION_STORAGE_KEY, versions[0]);
+          } catch {
+            // Storage unavailable; the live version still applies.
+          }
           return versions[0];
         }
-        return FALLBACK_VERSION;
+        return offline;
       } catch {
-        return FALLBACK_VERSION;
+        return offline;
       }
     })();
   }
