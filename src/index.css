@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* Hextech palette and fonts (Tailwind v4 CSS-first theme). */
+@theme {
+  --color-hex-navy: #0a1428;
+  --color-hex-deep: #091428;
+  --color-hex-panel: #0d1b33;
+  --color-hex-gold: #c8aa6e;
+  --color-hex-goldbright: #f0e6d2;
+  --color-hex-teal: #0ac8b9;
+  --color-hex-red: #e84057;
+  --font-display: "Cinzel", "Times New Roman", serif;
+  --font-body: "Inter", system-ui, sans-serif;
+}
+
+body {
+  background-color: var(--color-hex-deep);
+}
+
+/* Gold-bordered navy panel used by the pause and game-over screens. */
+.hex-panel {
+  border: 1px solid color-mix(in srgb, var(--color-hex-gold) 55%, transparent);
+  background: linear-gradient(180deg, #10203d 0%, #0a1428 100%);
+  box-shadow:
+    0 0 32px rgba(0, 0, 0, 0.55),
+    inset 0 0 24px rgba(200, 170, 110, 0.06);
+}
+
+/* The Phaser canvas should fill its mount without inline gaps. */
+canvas {
+  display: block;
+}
