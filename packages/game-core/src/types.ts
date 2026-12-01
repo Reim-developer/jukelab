@@ -3,6 +3,9 @@
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
 
+/** Game modes: the structured Trainer ramp and the Ambush survival mode. */
+export type GameModeId = 'trainer' | 'ambush';
+
 export type ChampionId =
   | 'Ezreal'
   | 'Vayne'
@@ -74,6 +77,10 @@ export interface SkillDef {
   windup: number;
   /** Max travel distance, px (line skills). */
   range: number;
+  /** Damage dealt on hit in Ambush mode (Trainer uses 1 HP per hit). */
+  damage: number;
+  /** Ambush damage on a center hit (AoE skills with a sweet spot). */
+  centerDamage?: number;
   /** Blast radius, px (AoE skills). */
   radius?: number;
   /** Telegraph duration before the blast, seconds (AoE skills). */
@@ -112,6 +119,7 @@ export interface HudState {
 
 /** Final numbers for one finished run. */
 export interface GameStats {
+  mode: GameModeId;
   survivalMs: number;
   score: number;
   jukes: number;
@@ -119,6 +127,8 @@ export interface GameStats {
   hits: number;
   /** Hits taken keyed by skill label, e.g. 'Morgana Q'. */
   hitsBySkill: Record<string, number>;
+  /** Ambush only: damage taken keyed by skill label. */
+  damageBySkill?: Record<string, number>;
   /** Champion who landed the most hits, for the game-over backdrop. */
   topHitter: ChampionId | null;
   avgReactionMs: number | null;

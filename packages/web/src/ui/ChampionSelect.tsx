@@ -4,6 +4,7 @@ import {
   PLAYER_CHAMPIONS,
   type ChampionId,
   type DifficultyId,
+  type GameModeId,
 } from '@jukelab/game-core';
 import { championIconUrl, splashUrl } from '@/game/assets/ddragon';
 import { store, useStore } from '@/game/store';
@@ -67,6 +68,11 @@ function ChampionTile({ id, name }: { id: ChampionId; name: string }) {
   );
 }
 
+const MODES: { id: GameModeId; label: string; blurb: string }[] = [
+  { id: 'trainer', label: 'Trainer', blurb: 'Structured ramp · 5 HP · Flash ready' },
+  { id: 'ambush', label: 'Ambush', blurb: 'Random ganks · 100 HP · no Flash · pings' },
+];
+
 export function ChampionSelect() {
   useStore();
   const difficulties = Object.values(DIFFICULTIES);
@@ -109,6 +115,31 @@ export function ChampionSelect() {
 
           <div>
             <p className="mb-2 text-center text-[11px] font-semibold tracking-[0.3em] text-hex-gold/80 uppercase">
+              Mode
+            </p>
+            <div className="flex gap-3">
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => store.setMode(m.id)}
+                  className={`cursor-pointer border px-6 py-2 font-display text-sm font-bold tracking-[0.18em] uppercase transition-all duration-150 ${
+                    store.mode === m.id
+                      ? 'border-hex-gold bg-[#1e3a5f] text-hex-goldbright shadow-[0_0_16px_rgba(200,170,110,0.3)]'
+                      : 'border-hex-gold/30 bg-hex-panel/70 text-hex-gold hover:border-hex-gold/70'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-center text-xs text-hex-goldbright/70">
+              {MODES.find((m) => m.id === store.mode)?.blurb}
+            </p>
+          </div>
+
+          <div>
+            <p className="mb-2 text-center text-[11px] font-semibold tracking-[0.3em] text-hex-gold/80 uppercase">
               Difficulty
             </p>
             <div className="flex gap-3">
@@ -140,7 +171,13 @@ export function ChampionSelect() {
 
           <p className="text-center text-xs leading-relaxed text-hex-goldbright/70">
             Right-click to move (hold to steer) · Left-click also moves ·{' '}
-            <span className="text-hex-goldbright">F</span> Flash (300s cooldown) ·{' '}
+            {store.mode === 'ambush' ? (
+              <>No Flash — dodge with movement · </>
+            ) : (
+              <>
+                <span className="text-hex-goldbright">F</span> Flash (300s cooldown) ·{' '}
+              </>
+            )}
             <span className="text-hex-goldbright">Space</span> stop ·{' '}
             <span className="text-hex-goldbright">Esc</span> pause ·{' '}
             <span className="text-hex-goldbright">M</span> mute

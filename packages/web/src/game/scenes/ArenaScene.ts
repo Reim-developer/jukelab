@@ -1,19 +1,27 @@
 import Phaser from 'phaser';
 import {
+  AMBU_MAX_HP,
   CASTER_CHAMPIONS,
   COMBO_DELAY_MS,
+  DANGER_PING_LEAD_S,
   DIFFICULTIES,
   JUKE_MARGIN,
   ReactionSampler,
   SKILLS,
+  ambushMaxCasters,
+  ambushSpawnGapS,
+  ambusherLifetimeS,
   castIntervalMs,
   casterSpawnPoints,
   classifyDodge,
   clampToArena,
   comboChance,
+  damageFor,
   leadFactor,
   maxCasters,
+  nextAmbientPing,
   pointSegmentDistance,
+  regenHp,
   skillFor,
   speedMultiplier,
   tierAt,
@@ -22,6 +30,8 @@ import {
   type ChampionId,
   type DifficultyDef,
   type DifficultyId,
+  type GameModeId,
+  type PingKind,
   type SkillDef,
   type SpawnPoint,
 } from '@jukelab/game-core';
@@ -142,9 +152,10 @@ interface PullState {
 const DEPTH = {
   map: 0,
   shimmer: 1,
-  // Trails and charge particles sit BELOW telegraphs so effects can
-  // never hide a telegraph line or AoE circle.
+  // Trails, charge particles and pings sit BELOW telegraphs so
+  // effects can never hide a telegraph line or AoE circle.
   trail: 4,
+  ping: 4,
   telegraph: 5,
   chain: 7,
   projectile: 8,
@@ -181,6 +192,13 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** An ambush spawn announced by a danger ping, counting down to arrival. */
+interface PendingSpawn {
+  spawnIndex: number;
+  champ: ChampionDef;
+  t: number;
+}
+
 export class ArenaScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Container;
   private playerImg!: Phaser.GameObjects.Image;
@@ -188,7 +206,9 @@ export class ArenaScene extends Phaser.Scene {
   private shimmerGfx!: Phaser.GameObjects.Graphics;
   private cageGfx!: Phaser.GameObjects.Graphics;
   private rootedText!: Phaser.GameObjects.Text;
+  private hitVignette!: Phaser.GameObjects.Rectangle;
 
+  private mode: GameModeId = 'trainer';
   private diff: DifficultyDef = DIFFICULTIES.normal;
   private casters: Caster[] = [];
   private projectiles: Projectile[] = [];
@@ -209,6 +229,15 @@ export class ArenaScene extends Phaser.Scene {
   private dodges = 0;
   private hits = 0;
   private hitsBySkill: Record<string, number> = {};
+
+  // Ambush-only state (unused in Trainer).
+  private damageBySkill: Record<string, number> = {};
+  private sinceDamageT = 0;
+  private ambushSpawnT = 0;
+  private pendingSpawn: PendingSpawn | null = null;
+  private pingT = 0;
+  private pingBurst: { remaining: number; index: number; t: number } | null = null;
+  private pings: Phaser.GameObjects.Container[] = [];
 
   private moveTarget: { x: number; y: number } | null = null;
   private velX = 0;
@@ -235,6 +264,12 @@ export class ArenaScene extends Phaser.Scene {
     this.add
       .image(VIEW_W / 2, VIEW_H / 2, 'vignette')
       .setDepth(DEPTH.vignette)
+      .setScrollFactor(0);
+    // Ambush hit flash: a red wash whose alpha scales with damage.
+    this.hitVignette = this.add
+      .rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0xff2038, 1)
+      .setAlpha(0)
+      .setDepth(DEPTH.vignette + 1)
       .setScrollFactor(0);
 
     this.targetRing = this.add
@@ -270,7 +305,7 @@ export class ArenaScene extends Phaser.Scene {
     this.setupInput();
 
     store.registerController({
-      start: (championId, difficulty) => this.beginRun(championId, difficulty),
+      start: (championId, difficulty, mode) => this.beginRun(championId, difficulty, mode),
       pause: () => this.setPaused(true),
       resume: () => this.setPaused(false),
       quitToMenu: () => this.toMenu(),
@@ -521,12 +556,13 @@ export class ArenaScene extends Phaser.Scene {
 
   // ---- Run lifecycle ----
 
-  private beginRun(championId: ChampionId, difficulty: DifficultyId): void {
+  private beginRun(championId: ChampionId, difficulty: DifficultyId, mode: GameModeId): void {
     this.tweens.killAll();
     this.clearEntities();
     this.diff = DIFFICULTIES[difficulty];
+    this.mode = mode;
 
-    this.hp = MAX_HP;
+    this.hp = mode === 'ambush' ? AMBU_MAX_HP : MAX_HP;
     this.score = 0;
     this.elapsedMs = 0;
     this.tier = 0;
@@ -536,6 +572,13 @@ export class ArenaScene extends Phaser.Scene {
     this.dodges = 0;
     this.hits = 0;
     this.hitsBySkill = {};
+    this.damageBySkill = {};
+    this.sinceDamageT = 0;
+    this.pendingSpawn = null;
+    this.pingBurst = null;
+    // First danger ping lands ~1.2s in; first ambient ping a bit later.
+    this.ambushSpawnT = 1.2;
+    this.pingT = 4 + Math.random() * 4;
     this.moveTarget = null;
     this.velX = 0;
     this.velY = 0;
@@ -550,7 +593,9 @@ export class ArenaScene extends Phaser.Scene {
       .setPosition(VIEW_W / 2, VIEW_H / 2)
       .setAlpha(1)
       .setVisible(true);
-    this.maintainCasters();
+    // Trainer starts with its tier casters; Ambush starts empty and
+    // lets the director send the first ambusher in.
+    if (mode === 'trainer') this.maintainCasters();
     this.syncHud();
   }
 
@@ -591,6 +636,11 @@ export class ArenaScene extends Phaser.Scene {
     this.projectiles = [];
     for (const f of this.floaters) f.destroy();
     this.floaters = [];
+    for (const p of this.pings) p.destroy();
+    this.pings = [];
+    this.pendingSpawn = null;
+    this.pingBurst = null;
+    this.hitVignette?.setAlpha(0);
     for (const e of [...this.fxEmitters]) this.destroyFxEmitter(e);
     for (const o of [...this.fxObjects]) this.destroyFxObject(o);
     if (this.pull) {
@@ -746,14 +796,17 @@ export class ArenaScene extends Phaser.Scene {
     const newTier = tierAt(this.elapsedMs);
     if (newTier !== this.tier) {
       this.tier = newTier;
-      this.maintainCasters();
+      // The tier still paces casts in Ambush, but caster population
+      // there belongs to the ambush director, not the ramp.
+      if (this.mode === 'trainer') this.maintainCasters();
     }
 
     if (this.invulnT > 0) this.invulnT -= dt;
     if (this.flashCd > 0) this.flashCd = Math.max(0, this.flashCd - dt);
 
     this.updatePlayer(dt);
-    this.updateCombo(dt);
+    if (this.mode === 'trainer') this.updateCombo(dt);
+    else this.updateAmbush(dt);
     this.updateCasters(dt);
     this.updateProjectiles(dt);
     this.syncHud();
@@ -838,6 +891,8 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private tryFlash(): void {
+    // Ambush has no Flash: F is inert, dodging is movement-only.
+    if (this.mode === 'ambush') return;
     if (store.phase !== 'playing' || this.flashCd > 0 || this.rootT > 0 || this.pull) return;
     const pointer = this.input.activePointer;
     let dx = pointer.worldX - this.player.x;
@@ -1043,18 +1098,27 @@ export class ArenaScene extends Phaser.Scene {
     }
   }
 
+  /** Trainer spawn: a random free point and a random unused champion. */
   private spawnCaster(): boolean {
     const usedSpawns = new Set(this.casters.map((c) => c.spawnIndex));
     const free = this.spawnPoints
       .map((spawn, index) => ({ spawn, index }))
       .filter((s) => !usedSpawns.has(s.index));
     if (free.length === 0) return false;
-    const { spawn, index } = free[Math.floor(Math.random() * free.length)]!;
+    const { index } = free[Math.floor(Math.random() * free.length)]!;
 
     const usedChamps = new Set(this.casters.map((c) => c.champ.id));
     const pool = CASTER_CHAMPIONS.filter((c) => !usedChamps.has(c.id));
     const champPool = pool.length > 0 ? pool : CASTER_CHAMPIONS;
     const champ = champPool[Math.floor(Math.random() * champPool.length)]!;
+    this.spawnCasterAt(index, champ, CASTER_LIFETIME + rand(-3, 3));
+    return true;
+  }
+
+  /** Spawn a specific champion at a specific point for a set lifetime. */
+  private spawnCasterAt(spawnIndex: number, champ: ChampionDef, lifetimeS: number): void {
+    const spawn = this.spawnPoints[spawnIndex]!;
+    const index = spawnIndex;
     const skill = skillFor(champ.id);
 
     const glow = this.add.circle(0, 0, 34, skill.color, 0);
@@ -1123,7 +1187,7 @@ export class ArenaScene extends Phaser.Scene {
       spellBorder,
       spellIcon,
       state: 'enter',
-      lifeT: CASTER_LIFETIME + rand(-3, 3),
+      lifeT: lifetimeS,
       castT: rand(0.8, 1.6),
       windup: null,
       telegraphBand: band,
@@ -1142,7 +1206,6 @@ export class ArenaScene extends Phaser.Scene {
         if (caster.state === 'enter') caster.state = 'active';
       },
     });
-    return true;
   }
 
   private resetCastVisuals(caster: Caster): void {
@@ -1259,7 +1322,9 @@ export class ArenaScene extends Phaser.Scene {
         caster.telegraphBand.destroy();
         caster.telegraphLine.destroy();
         this.casters = this.casters.filter((c) => c !== caster);
-        if (store.phase === 'playing') this.maintainCasters();
+        // Trainer refills its tier slots immediately; Ambush waits
+        // for the director's next scheduled spawn.
+        if (store.phase === 'playing' && this.mode === 'trainer') this.maintainCasters();
       },
     });
   }
@@ -1344,8 +1409,9 @@ export class ArenaScene extends Phaser.Scene {
     }
 
     // From tier 3, a cast can combo into a second cast from another
-    // caster aimed at wherever the player is when it starts.
-    if (!isCombo && Math.random() < comboChance(this.tier)) {
+    // caster aimed at wherever the player is when it starts. Combos
+    // are a Trainer ramp feature; Ambush pressure comes from spawns.
+    if (this.mode === 'trainer' && !isCombo && Math.random() < comboChance(this.tier)) {
       this.comboT = COMBO_DELAY_MS;
       this.comboFrom = caster;
     }
@@ -1362,6 +1428,244 @@ export class ArenaScene extends Phaser.Scene {
     if (candidates.length > 0) {
       this.startCast(candidates[Math.floor(Math.random() * candidates.length)]!, true);
     }
+  }
+
+  // ---- Ambush mode: director, pings, damage feedback ----
+
+  /**
+   * Ambush director: schedules ambushers at random spawn points with
+   * random champions, announces each with a danger ping one second
+   * before arrival, ticks health regen, and fires ambient pings.
+   * Spawn pressure and concurrency come from game-core's ambush math.
+   */
+  private updateAmbush(dt: number): void {
+    const elapsedS = this.elapsedMs / 1000;
+
+    this.sinceDamageT += dt;
+    this.hp = regenHp(this.hp, this.sinceDamageT, dt);
+
+    if (this.pendingSpawn) {
+      this.pendingSpawn.t -= dt;
+      if (this.pendingSpawn.t <= 0) {
+        const { spawnIndex, champ } = this.pendingSpawn;
+        this.pendingSpawn = null;
+        this.spawnCasterAt(spawnIndex, champ, ambusherLifetimeS(Math.random));
+        this.ambushSpawnT = ambushSpawnGapS(elapsedS, this.diff.id, Math.random);
+      }
+    } else {
+      this.ambushSpawnT -= dt;
+      if (this.ambushSpawnT <= 0) {
+        if (this.casters.length < ambushMaxCasters(elapsedS, this.diff.id)) {
+          this.scheduleAmbushSpawn();
+        } else {
+          this.ambushSpawnT = 0.5; // at the concurrency cap; re-check soon
+        }
+      }
+    }
+
+    // Ambient pings: a burst fires its extra pings 120ms apart.
+    if (this.pingBurst) {
+      this.pingBurst.t -= dt;
+      if (this.pingBurst.t <= 0) {
+        this.pingBurst.index++;
+        this.pingBurst.remaining--;
+        this.fireAmbientPing('missing', this.pingBurst.index);
+        if (this.pingBurst.remaining <= 0) this.pingBurst = null;
+        else this.pingBurst.t = 0.12;
+      }
+    } else {
+      this.pingT -= dt;
+      if (this.pingT <= 0) {
+        const plan = nextAmbientPing(Math.random);
+        this.fireAmbientPing(plan.kind, 0);
+        if (plan.burst > 0) {
+          this.pingBurst = { remaining: plan.burst, index: 0, t: 0.12 };
+        }
+        this.pingT = plan.delayS;
+      }
+    }
+  }
+
+  /** Pick the next ambusher and announce it with a danger ping. */
+  private scheduleAmbushSpawn(): void {
+    const usedSpawns = new Set(this.casters.map((c) => c.spawnIndex));
+    const free = this.spawnPoints
+      .map((spawn, index) => ({ spawn, index }))
+      .filter((s) => !usedSpawns.has(s.index));
+    if (free.length === 0) {
+      this.ambushSpawnT = 0.5;
+      return;
+    }
+    const pick = free[Math.floor(Math.random() * free.length)]!;
+    const usedChamps = new Set(this.casters.map((c) => c.champ.id));
+    const pool = CASTER_CHAMPIONS.filter((c) => !usedChamps.has(c.id));
+    const champ = pool[Math.floor(Math.random() * pool.length)]!;
+
+    // The danger ping marks the arrival point DANGER_PING_LEAD_S
+    // before the ambusher slides in — the one ping that means
+    // something. The countdown runs in updateAmbush.
+    this.firePing('danger', pick.spawn.x, pick.spawn.y, 0);
+    this.pendingSpawn = { spawnIndex: pick.index, champ, t: DANGER_PING_LEAD_S };
+  }
+
+  /** Fire an ambient ping at a random spot near the player. */
+  private fireAmbientPing(kind: PingKind, burstIndex: number): void {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = rand(90, 230);
+    const pos = clampToArena(
+      this.player.x + Math.cos(angle) * dist,
+      this.player.y + Math.sin(angle) * dist,
+      ARENA,
+      30,
+    );
+    this.firePing(kind, pos.x, pos.y, burstIndex);
+  }
+
+  /**
+   * Render one ping: a badge icon with two expanding ring pulses.
+   * Pings live at DEPTH.ping, below the telegraph layer, with thin
+   * rings — they can distract, but they can never hide a telegraph.
+   */
+  private firePing(kind: PingKind, x: number, y: number, burstIndex: number): void {
+    audio.ping(kind, burstIndex);
+    const colors: Record<PingKind, number> = {
+      missing: 0xffd24a,
+      danger: 0xff5b6e,
+      onmyway: 0x4a90d9,
+      assist: 0x2ecc71,
+      retreat: 0xff9f43,
+    };
+    const color = colors[kind];
+    const parts: Phaser.GameObjects.GameObject[] = [];
+
+    const badge = this.add
+      .circle(0, 0, 15, 0x0a1428, 0.85)
+      .setStrokeStyle(2.5, color, 1);
+    parts.push(badge);
+
+    const glyph = (text: string, size: number, hex: string) =>
+      this.add
+        .text(0, 0, text, {
+          fontFamily: 'Cinzel, serif',
+          fontSize: `${size}px`,
+          fontStyle: 'bold',
+          color: hex,
+        })
+        .setOrigin(0.5);
+    const gfx = this.add.graphics();
+    parts.push(gfx);
+    switch (kind) {
+      case 'missing':
+        parts.push(glyph('?', 20, '#ffd24a'));
+        break;
+      case 'danger':
+        parts.push(glyph('!', 20, '#ff5b6e'));
+        break;
+      case 'retreat':
+        gfx.lineStyle(2, color, 1);
+        gfx.strokeTriangle(0, -10, -9, 7, 9, 7);
+        parts.push(glyph('!', 13, '#ff9f43').setY(2));
+        break;
+      case 'onmyway': {
+        // Chevron arrow aimed at the arena center, LoL-style.
+        const aim = Math.atan2(VIEW_H / 2 - y, VIEW_W / 2 - x);
+        gfx.fillStyle(color, 1);
+        gfx.fillPoints(
+          [
+            { x: 9, y: 0 },
+            { x: -7, y: -8 },
+            { x: -2, y: 0 },
+            { x: -7, y: 8 },
+          ],
+          true,
+        );
+        gfx.setRotation(aim);
+        break;
+      }
+      case 'assist':
+        gfx.lineStyle(2, 0xf0e6d2, 1);
+        gfx.lineBetween(-3, 8, -3, -9);
+        gfx.fillStyle(color, 1);
+        gfx.fillTriangle(-3, -9, 8, -5, -3, -1);
+        break;
+    }
+
+    const container = this.add.container(x, y, parts).setDepth(DEPTH.ping).setScale(0.6);
+    this.pings.push(container);
+    this.tweens.add({ targets: container, scale: 1, duration: 130, ease: 'Back.easeOut' });
+
+    // Two ring pulses expanding outward, the second trailing the first.
+    for (const [delay, maxR, dur] of [
+      [0, 46, 700],
+      [150, 70, 1000],
+    ] as const) {
+      const ring = this.add
+        .circle(0, 0, 8, 0x000000, 0)
+        .setStrokeStyle(2, color, 0.85);
+      container.add(ring);
+      this.tweens.add({
+        targets: ring,
+        scaleX: maxR / 8,
+        scaleY: maxR / 8,
+        alpha: 0,
+        delay,
+        duration: dur,
+        ease: 'Cubic.easeOut',
+        onComplete: () => ring.destroy(),
+      });
+    }
+
+    // Hold, then fade out and clean up (~2.5s total).
+    this.tweens.add({
+      targets: container,
+      alpha: 0,
+      delay: 1600,
+      duration: 900,
+      ease: 'Cubic.easeIn',
+      onComplete: () => {
+        container.destroy();
+        this.pings = this.pings.filter((p) => p !== container);
+      },
+    });
+  }
+
+  /** Floating red damage number at the player (Ambush hits). */
+  private floatDamage(dmg: number, center: boolean): void {
+    const t = this.add
+      .text(this.player.x + rand(-14, 14), this.player.y - 40, `-${dmg}`, {
+        fontFamily: 'Cinzel, serif',
+        fontSize: center ? '26px' : '20px',
+        fontStyle: 'bold',
+        color: center ? '#ffd24a' : '#ff5b6e',
+        stroke: '#0a1428',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5)
+      .setDepth(DEPTH.fx);
+    this.floaters.push(t);
+    this.tweens.add({
+      targets: t,
+      y: t.y - 44,
+      alpha: 0,
+      duration: 720,
+      ease: 'Cubic.easeOut',
+      onComplete: () => {
+        t.destroy();
+        this.floaters = this.floaters.filter((f) => f !== t);
+      },
+    });
+  }
+
+  /** Red vignette flash whose intensity scales with the damage taken. */
+  private hitFlash(dmg: number): void {
+    this.tweens.killTweensOf(this.hitVignette);
+    this.hitVignette.setAlpha(0.12 + (dmg / 40) * 0.45);
+    this.tweens.add({
+      targets: this.hitVignette,
+      alpha: 0,
+      duration: 380,
+      ease: 'Cubic.easeOut',
+    });
   }
 
   private drawAoeTelegraph(w: Windup, progress: number): void {
@@ -1614,7 +1918,7 @@ export class ArenaScene extends Phaser.Scene {
     const dist = Math.hypot(this.player.x - w.aimX, this.player.y - w.aimY);
 
     if (dist < radius + PLAYER_RADIUS) {
-      if (this.invulnT <= 0) this.applyHit(skill, caster);
+      if (this.invulnT <= 0) this.applyHit(skill, caster, dist);
     } else if (dist < radius + PLAYER_RADIUS + JUKE_MARGIN) {
       this.jukes++;
       this.score += SCORE_JUKE;
@@ -1940,8 +2244,7 @@ export class ArenaScene extends Phaser.Scene {
     // 'hit' here means invulnerability absorbed the connection: no credit.
   }
 
-  private applyHit(skill: SkillDef, caster: Caster): void {
-    this.hp--;
+  private applyHit(skill: SkillDef, caster: Caster, centerDist?: number): void {
     this.hits++;
     this.hitsBySkill[skill.display] = (this.hitsBySkill[skill.display] ?? 0) + 1;
     this.invulnT = INVULN_SECONDS;
@@ -1949,6 +2252,16 @@ export class ArenaScene extends Phaser.Scene {
     this.cameras.main.flash(120, 170, 30, 40);
     this.cameras.main.shake(120, 0.004);
     this.impactBurst(skill);
+    if (this.mode === 'ambush') {
+      const dmg = damageFor(skill, centerDist);
+      this.hp -= dmg;
+      this.sinceDamageT = 0;
+      this.damageBySkill[skill.display] = (this.damageBySkill[skill.display] ?? 0) + dmg;
+      this.floatDamage(dmg, skill.centerDamage !== undefined && dmg === skill.centerDamage);
+      this.hitFlash(dmg);
+    } else {
+      this.hp--;
+    }
     this.syncHud();
     if (this.hp <= 0) {
       this.gameOver();
@@ -2072,7 +2385,9 @@ export class ArenaScene extends Phaser.Scene {
 
   private syncHud(): void {
     store.setHud({
-      hp: Math.max(0, this.hp),
+      // Ambush HP is fractional (regen); the HUD shows whole points.
+      hp: Math.max(0, Math.ceil(this.hp)),
+      maxHp: this.mode === 'ambush' ? AMBU_MAX_HP : MAX_HP,
       flashCdRemaining: Math.round(this.flashCd * 10) / 10,
       elapsedMs: Math.round(this.elapsedMs / 100) * 100,
       score: Math.floor(this.score),
@@ -2110,26 +2425,37 @@ export class ArenaScene extends Phaser.Scene {
     for (const p of [...this.projectiles]) this.removeProjectile(p);
     for (const f of this.floaters) f.destroy();
     this.floaters = [];
+    for (const p of this.pings) p.destroy();
+    this.pings = [];
+    this.pendingSpawn = null;
+    this.pingBurst = null;
+    this.hitVignette.setAlpha(0);
 
-    // The champion behind the most hits backs the defeat screen.
+    // The champion behind the most hits (Trainer) or the most damage
+    // (Ambush) backs the defeat screen.
     let topHitter: ChampionId | null = null;
-    let topHits = 0;
+    let topValue = 0;
     for (const skill of Object.values(SKILLS)) {
       if (!skill) continue;
-      const n = this.hitsBySkill[skill.display] ?? 0;
-      if (n > topHits) {
-        topHits = n;
+      const n =
+        this.mode === 'ambush'
+          ? (this.damageBySkill[skill.display] ?? 0)
+          : (this.hitsBySkill[skill.display] ?? 0);
+      if (n > topValue) {
+        topValue = n;
         topHitter = skill.championId;
       }
     }
 
     store.endRun({
+      mode: this.mode,
       survivalMs: Math.round(this.elapsedMs),
       score: Math.floor(this.score),
       jukes: this.jukes,
       dodges: this.dodges,
       hits: this.hits,
       hitsBySkill: { ...this.hitsBySkill },
+      damageBySkill: this.mode === 'ambush' ? { ...this.damageBySkill } : undefined,
       topHitter,
       avgReactionMs: this.sampler.average(),
       bestReactionMs: this.sampler.best(),

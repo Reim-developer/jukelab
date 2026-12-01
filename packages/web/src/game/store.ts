@@ -1,6 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { FLASH_COOLDOWN, MAX_HP } from './config';
-import type { ChampionId, DifficultyId, GameStats, HudState } from '@jukelab/game-core';
+import {
+  AMBU_MAX_HP,
+  type ChampionId,
+  type DifficultyId,
+  type GameModeId,
+  type GameStats,
+  type HudState,
+} from '@jukelab/game-core';
 
 /** Screen state machine: menu | playing | paused | gameover. */
 export type Phase = 'menu' | 'playing' | 'paused' | 'gameover';
@@ -13,18 +20,33 @@ import { audio } from '@/game/audio/synth';
 // change-detected so React only re-renders when a displayed value moves.
 
 export interface GameController {
-  start(championId: ChampionId, difficulty: DifficultyId): void;
+  start(championId: ChampionId, difficulty: DifficultyId, mode: GameModeId): void;
   pause(): void;
   resume(): void;
   quitToMenu(): void;
 }
 
 const BEST_KEY = 'jukelab_best';
+const MODE_KEY = 'jukelab_mode';
 
-function initialHud(): HudState {
+/** Best scores are tracked per mode; Trainer keeps its original key. */
+function bestKeyFor(mode: GameModeId): string {
+  return mode === 'ambush' ? `${BEST_KEY}_ambush` : BEST_KEY;
+}
+
+function loadMode(): GameModeId {
+  try {
+    return window.localStorage.getItem(MODE_KEY) === 'ambush' ? 'ambush' : 'trainer';
+  } catch {
+    return 'trainer';
+  }
+}
+
+function initialHud(mode: GameModeId): HudState {
+  const maxHp = mode === 'ambush' ? AMBU_MAX_HP : MAX_HP;
   return {
-    hp: MAX_HP,
-    maxHp: MAX_HP,
+    hp: maxHp,
+    maxHp,
     flashCdRemaining: 0,
     flashCdTotal: FLASH_COOLDOWN,
     elapsedMs: 0,
@@ -39,7 +61,8 @@ class GameStore {
   phase: Phase = 'menu';
   championId: ChampionId = 'Ezreal';
   difficulty: DifficultyId = 'normal';
-  hud: HudState = initialHud();
+  mode: GameModeId = loadMode();
+  hud: HudState = initialHud(this.mode);
   stats: GameStats | null = null;
   bestScore: number | null = null;
   isNewBest = false;
@@ -97,6 +120,18 @@ class GameStore {
     }
   }
 
+  setMode(mode: GameModeId): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    try {
+      window.localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      // Storage unavailable — the choice still applies to this session.
+    }
+    this.resetHud();
+    this.emit();
+  }
+
   setHud(patch: Partial<HudState>): void {
     let changed = false;
     (Object.keys(patch) as (keyof HudState)[]).forEach((key) => {
@@ -111,7 +146,7 @@ class GameStore {
   }
 
   resetHud(): void {
-    this.hud = initialHud();
+    this.hud = initialHud(this.mode);
     this.emit();
   }
 
@@ -124,9 +159,10 @@ class GameStore {
 
   endRun(stats: GameStats): void {
     this.stats = stats;
+    const bestKey = bestKeyFor(stats.mode);
     let best: number | null = null;
     try {
-      const raw = window.localStorage.getItem(BEST_KEY);
+      const raw = window.localStorage.getItem(bestKey);
       best = raw === null ? null : Number(raw);
       if (best !== null && !Number.isFinite(best)) best = null;
     } catch {
@@ -136,7 +172,7 @@ class GameStore {
     if (this.isNewBest) {
       best = stats.score;
       try {
-        window.localStorage.setItem(BEST_KEY, String(stats.score));
+        window.localStorage.setItem(bestKey, String(stats.score));
       } catch {
         // Storage unavailable (private mode etc.) — best stays in memory.
       }
@@ -152,7 +188,7 @@ class GameStore {
     this.resetHud();
     this.stats = null;
     this.isNewBest = false;
-    this.controller?.start(this.championId, this.difficulty);
+    this.controller?.start(this.championId, this.difficulty, this.mode);
     this.setPhase('playing');
   }
 

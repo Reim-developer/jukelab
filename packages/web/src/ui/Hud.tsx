@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flashIconUrl } from '@/game/assets/ddragon';
 import { store, useStore } from '@/game/store';
 
 // In-game HUD overlay. Pointer events pass through to the canvas except
 // on the small buttons. The Flash slot shows a radial cooldown sweep.
+// In Ambush mode the Flash panel gives way to a segmented 100 HP bar.
 
 function formatTime(ms: number): string {
   const totalSec = ms / 1000;
@@ -28,6 +29,69 @@ function HpBar() {
                 ? 'border-[#0d3d1e] bg-gradient-to-b from-[#2ecc71] to-[#1e9e4a]'
                 : 'border-[#3d0d14] bg-[#2a0f16]'
             }`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Ambush health: a 100 HP bar ticked every 10 HP, green to yellow to
+ * red as it drains. A pale ghost segment lingers at the pre-hit value
+ * for ~0.5s, then drains to the real value — LoL's recent-damage read.
+ */
+function AmbushHpBar() {
+  const { hp, maxHp } = store.hud;
+  const [ghost, setGhost] = useState(hp);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (hp >= ghost) {
+      setGhost(hp);
+      return;
+    }
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setGhost(hp), 450);
+    return () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    };
+  }, [hp, ghost]);
+
+  const pct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
+  const ghostPct = Math.max(0, Math.min(100, (ghost / maxHp) * 100));
+  const frac = maxHp > 0 ? hp / maxHp : 0;
+  const fill =
+    frac > 0.5
+      ? 'from-[#2ecc71] to-[#1e9e4a]'
+      : frac > 0.25
+        ? 'from-[#f5d76e] to-[#d9a441]'
+        : 'from-[#ff5b6e] to-[#c0392b]';
+
+  return (
+    <div className="flex w-[380px] flex-col gap-1">
+      <div className="flex items-baseline justify-between">
+        <span className="text-[10px] font-semibold tracking-[0.3em] text-hex-gold/90 uppercase">
+          Health
+        </span>
+        <span className="font-display text-sm font-bold text-hex-goldbright">
+          {hp} / {maxHp}
+        </span>
+      </div>
+      <div className="relative h-5 overflow-hidden border border-hex-gold/40 bg-[#2a0f16]">
+        <div
+          className="absolute inset-y-0 left-0 bg-[#f0e6d2]/50 transition-[width] duration-300"
+          style={{ width: `${ghostPct}%` }}
+        />
+        <div
+          className={`absolute inset-y-0 left-0 bg-gradient-to-b ${fill}`}
+          style={{ width: `${pct}%` }}
+        />
+        {Array.from({ length: 9 }, (_, i) => (
+          <div
+            key={i}
+            className="absolute inset-y-0 w-[2px] bg-black/50"
+            style={{ left: `${(i + 1) * 10}%` }}
           />
         ))}
       </div>
@@ -102,6 +166,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 export function Hud() {
   useStore();
   const { hud } = store;
+  const ambush = store.mode === 'ambush';
 
   return (
     <div className="pointer-events-none absolute inset-0">
@@ -139,11 +204,11 @@ export function Hud() {
         </div>
       </div>
 
-      {/* Bottom: HP left, ability bar center */}
+      {/* Bottom: HP left, ability bar center (HP bar center in Ambush) */}
       <div className="absolute right-0 bottom-0 left-0 flex items-end justify-between px-4 pb-3">
-        <HpBar />
+        {ambush ? <div className="w-36" /> : <HpBar />}
         <div className="flex items-end gap-3 border border-hex-gold/30 bg-hex-deep/70 px-3 py-2">
-          <FlashSlot />
+          {ambush ? <AmbushHpBar /> : <FlashSlot />}
           <div className="flex flex-col items-center gap-1 pb-1">
             <span className="border border-hex-gold/25 bg-hex-panel/70 px-2 py-1 text-[10px] font-bold tracking-widest text-hex-gold/80 uppercase">
               Space
@@ -154,7 +219,7 @@ export function Hud() {
           </div>
         </div>
         <div className="w-36 text-right text-[10px] leading-relaxed text-hex-goldbright/50">
-          Right-click move · F Flash
+          {ambush ? 'Right-click move · No Flash' : 'Right-click move · F Flash'}
         </div>
       </div>
     </div>

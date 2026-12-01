@@ -1,6 +1,8 @@
 // Synthesized sound effects via WebAudio — no audio files.
 // The context is created lazily on the first user gesture.
 
+import type { PingKind } from '@jukelab/game-core';
+
 class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -297,6 +299,42 @@ class AudioEngine {
   juke(): void {
     this.tone('sine', 1318, 1318, 0.09, 0.22);
     this.tone('sine', 1760, 1760, 0.14, 0.22, 0.07);
+  }
+
+  /**
+   * LoL-style ping sounds, one voice per ping kind. Burst pings (the
+   * "?" spam) rise slightly in pitch with each repetition; volumes
+   * stay modest so pings distract without drowning cast cues.
+   */
+  ping(kind: PingKind, burstIndex = 0): void {
+    const lift = 1 + burstIndex * 0.06;
+    switch (kind) {
+      case 'missing':
+        // Two-tone blip: the iconic "?" question.
+        this.tone('sine', 880 * lift, 880 * lift, 0.07, 0.16);
+        this.tone('sine', 1318 * lift, 1318 * lift, 0.11, 0.16, 0.07);
+        break;
+      case 'danger':
+        // Sharp double beep.
+        this.tone('square', 1568, 1568, 0.06, 0.12);
+        this.tone('square', 1568, 1568, 0.09, 0.12, 0.09);
+        break;
+      case 'onmyway':
+        // Rising chirp.
+        this.tone('sine', 659, 988, 0.13, 0.14);
+        break;
+      case 'assist':
+        // Short horn-ish chord.
+        this.tone('triangle', 523, 523, 0.16, 0.13);
+        this.tone('triangle', 659, 659, 0.16, 0.1, 0.02);
+        break;
+      case 'retreat':
+        // Urgent triple beep.
+        this.tone('square', 1175, 1175, 0.05, 0.11);
+        this.tone('square', 1175, 1175, 0.05, 0.11, 0.08);
+        this.tone('square', 1175, 1175, 0.08, 0.11, 0.16);
+        break;
+    }
   }
 
   gameOver(): void {
