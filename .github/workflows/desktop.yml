@@ -1,0 +1,90 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build web app
+        run: npm run build
+      - name: Build desktop main process
+        run: npm run build -w @jukelab/desktop
+      - name: Generate app icon
+        run: npm run icon -w @jukelab/desktop
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot xvfb
+      - name: Package desktop app
+        run: npm run dist -w @jukelab/desktop
+        env:
+          # No signing certificates in CI: produce unsigned builds
+          # instead of failing on identity discovery.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Smoke test (Linux)
+        if: runner.os == 'Linux'
+        env:
+          JUKELAB_SMOKE: '1'
+          JUKELAB_SMOKE_PNG: ${{ github.workspace }}/smoke.png
+          JUKELAB_USER_DATA: ${{ runner.temp }}/jukelab-smoke-profile
+        run: |
+          xvfb-run -a packages/desktop/release/linux-unpacked/jukelab --no-sandbox
+          test -s "$JUKELAB_SMOKE_PNG"
+      - name: Upload smoke screenshot
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshot
+          path: smoke.png
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: jukelab-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            packages/desktop/release/*.AppImage
+            packages/desktop/release/*.deb
+            packages/desktop/release/*.exe
+            packages/desktop/release/*.dmg
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: jukelab-*
+          merge-multiple: true
+          path: dist-artifacts
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-artifacts/*
+          generate_release_notes: true
