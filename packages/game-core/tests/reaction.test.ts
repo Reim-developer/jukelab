@@ -17,6 +17,15 @@ describe('ReactionSampler', () => {
     expect(s.count()).toBe(0);
   });
 
+  it('discards a 50ms input: below the visual-reaction floor', () => {
+    const s = new ReactionSampler();
+    s.onTelegraphStart(1000);
+    s.onInput(1050);
+    expect(s.count()).toBe(0);
+    s.onInput(1200);
+    expect(s.best()).toBe(200);
+  });
+
   it('records an input 150ms after the telegraph', () => {
     const s = new ReactionSampler();
     s.onTelegraphStart(1000);

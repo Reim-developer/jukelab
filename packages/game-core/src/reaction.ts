@@ -3,10 +3,13 @@
 // that records a sample. Inputs landing faster than REACTION_MIN_MS
 // after the telegraph are pre-inputs — decided before the telegraph
 // could be seen — so they neither record a sample nor resolve the
-// telegraph; a later input still can. All times are game-clock
+// telegraph; a later input still can. The floor sits at the
+// physiological minimum for a visual stimulus to become a motor
+// response (~80ms); anything faster is click density or
+// anticipation, not reaction. All times are game-clock
 // milliseconds supplied by the caller.
 
-export const REACTION_MIN_MS = 40;
+export const REACTION_MIN_MS = 80;
 
 export class ReactionSampler {
   private pending = new Map<number, number>();

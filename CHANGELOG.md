@@ -3,6 +3,16 @@
 All notable changes to jukelab are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.1] - 2026-12-01
+
+### Fixed
+
+- Reaction-sample floor raised from 40 ms to 80 ms: a real run
+  recorded a 50 ms "best reaction", which is below the physiological
+  minimum for a visual stimulus to become a motor response — click
+  density during wind-up, not reaction. Samples under 80 ms are now
+  discarded as pre-inputs.
+
 ## [2.0.0] - 2026-12-01
 
 ### Added
