@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to jukelab are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [2.0.0] - 2026-12-01
+
+### Added
+
+- Real champion skills: each caster throws its signature skillshot with
+  its own animation — Lux Q and Morgana Q root, Blitzcrank Q pulls,
+  Thresh Q drags, Xerath W and Brand W detonate as ground AoEs, Ezreal Q
+  is a fast bolt, Ahri Q flies out and back. Casters glow and show a
+  cast bar during wind-up.
+- Summoner's-Rift-inspired mid-lane arena: diagonal stone lane, river
+  crossing, brush patches, broken turrets (all hand-drawn vector art).
+- Harder difficulty ramp: tiers every 15s, casters arrive sooner, and
+  from tier 3 casters sometimes combo a second cast.
+- Data Dragon ability icons (cast bar and game-over hit rows) and splash
+  art backdrops on the menu and defeat screens, loaded at runtime.
+- Monorepo restructure into `@jukelab/game-core` (pure game logic with
+  unit tests) and `@jukelab/web` (Phaser + React app).
+
+### Fixed
+
+- Best reaction no longer shows 0 ms: reaction samples now require a
+  new input strictly after the telegraph starts, and sub-40 ms
+  pre-inputs are discarded.
+- No champion token renders behind the menu anymore, and the menu panel
+  is solid.
+- Casters no longer spawn behind the bottom-center Flash HUD panel.
+- The game-over and pause panels sit on a full dim backdrop.
+
+## [1.0.0] - 2026-12-01
+
+### Added
+
+- Initial release: dodge generic skillshots from seven caster
+  champions, Flash on a 300s cooldown, juke scoring, reaction-time
+  stats, three difficulties, champion select with Data Dragon icons.

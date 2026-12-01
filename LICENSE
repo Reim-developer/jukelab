@@ -22,8 +22,21 @@ SOFTWARE.
 
 ---
 
-Note: this license covers the source code in this repository only. Champion
-artwork, names, and other League of Legends intellectual property belong to
-Riot Games, Inc. No Riot assets are included in this repository; champion
-icons are loaded at runtime from Riot's public Data Dragon CDN. See
-NOTICE.md.
+Third-party intellectual property
+
+The MIT license above covers this project's source code only. This
+repository contains no assets owned by Riot Games. Champion names,
+artwork, icons and splash art are trademarks and copyright of Riot Games,
+Inc.; where the running application displays them, they are loaded at
+runtime from Riot's Data Dragon service (ddragon.leagueoflegends.com).
+The arena map and skill animations in this project are original works and
+are not Riot Games assets.
+
+This is a free, noncommercial fan project made under Riot Games' "Legal
+Jibber Jabber" fan policy. Riot Games may revoke that permission at any
+time, in which case use of Riot Games intellectual property in connection
+with this project must stop. This project is not endorsed by Riot Games.
+
+Anyone reusing this source code together with Riot Games intellectual
+property must comply with Riot Games' policies themselves; the MIT license
+grants no rights to Riot Games intellectual property.

@@ -1,78 +1,99 @@
 # JUKELAB
 
+[![Deploy to GitHub Pages](https://github.com/Reim-developer/jukelab/actions/workflows/pages.yml/badge.svg)](https://github.com/Reim-developer/jukelab/actions/workflows/pages.yml)
+
 A browser-based skillshot dodge trainer for League of Legends players.
-Enemy champions line up around an arena and fire straight-line skillshots
-at you — sidestep them, thread the near misses for juke bonuses, and save
-Flash for the one you cannot walk out of.
+Enemy champions cast their real signature skills at you — sidestep the
+bindings, juke the hooks, step out of the AoEs, and save your Flash for
+the one you cannot walk away from.
+
+**Play it:** https://reim-developer.github.io/jukelab/
 
 ## How to play
 
-- **Right-click** — move to a point (hold to steer continuously).
-  Left-click also sets a move target.
-- **F** — Flash: teleport toward your cursor. 300s cooldown, just like
-  in League — treat it as a once-per-run lifeline.
-- **Space** — stop moving.
-- **Esc** — pause. **M** — mute.
+- **Right-click** to move (hold to steer); left-click also moves.
+- **F** — Flash toward the cursor (300s cooldown, once per run in
+  practice).
+- **Space** — stop. **Esc** — pause. **M** — mute.
+- You have 5 HP. Each skill that connects costs 1 HP and grants 0.6s
+  of invulnerability.
+- Dodge cleanly for +50, thread a near miss for a **JUKE!** +150, and
+  earn +10 per second survived.
+- Your reaction time is measured from the moment a telegraph appears
+  to your first new input after it.
 
-You have 5 health. Every skillshot that connects costs 1 health and
-grants a brief moment of invulnerability. Survive as long as you can:
+## The skills
 
-- **+10 pts/s** for surviving
-- **+50 pts** for a clean dodge
-- **+150 pts** for a juke — a projectile that passes within a hair of
-  you without hitting
+Each caster throws only its signature skill, with its real effect:
 
-The HUD tracks your average reaction time: how fast you input a move or
-Flash after a cast's indicator appears. The game-over screen breaks down
-your run, including which champions landed hits on you.
+| Champion    | Skill            | Effect                                    |
+| ----------- | ---------------- | ----------------------------------------- |
+| Lux         | Q Light Binding  | Root 0.9s                                 |
+| Ezreal      | Q Mystic Shot    | Fast, thin bolt                           |
+| Morgana     | Q Dark Binding   | Slow, wide, root 1.3s                     |
+| Blitzcrank  | Q Rocket Grab    | Pulls you to the caster                   |
+| Thresh      | Q Death Sentence | Drags you toward the caster in two steps  |
+| Xerath      | W Eye of Destruction | Ground AoE, 0.75s delay               |
+| Brand       | W Pillar of Flame | Ground AoE, 0.55s delay                  |
+| Ahri        | Q Orb of Deception | Flies out and back; can hit on each pass |
 
-## Difficulties
+## The arena and the ramp
 
-| Difficulty | Cast interval | Aim lead | Projectile speed | Width | Wind-up | Max casters |
-| ---------- | ------------- | -------- | ---------------- | ----- | ------- | ----------- |
-| Easy       | 2.2s          | none     | 600–800 px/s     | 30–55 px | 0.35–0.45s | 2 |
-| Normal     | 1.7s          | 0.35     | 750–1000 px/s    | 35–70 px | 0.28–0.38s | 3 |
-| Hard       | 1.3s          | 0.6      | 900–1200 px/s    | 40–80 px | 0.25–0.32s | 3 |
+The arena is a hand-drawn, Summoner's-Rift-inspired mid lane: a stone
+lane crossed by a river, brush along the banks, and broken turrets at
+both ends. Every 15 seconds the run steps up a tier — casts come
+faster, projectiles speed up, wind-ups shrink, more casters join, and
+from tier 3 casters sometimes combo a second cast at your new
+position. Casters aim with a lead based on your current movement, so
+running in a straight line is not a free dodge.
 
-Every 20 seconds the tier rises: casts come faster, projectiles speed
-up, and more casters join the arena (2 from tier 3, 3 from tier 5, capped
-by difficulty). Casters rotate out roughly every 15 seconds. Aim lead
-means casters predict your movement — on Hard, running in a straight
-line gets you hit.
+## Project structure
 
-Playable champions: Ezreal, Vayne, Lucian, Kai'Sa. Casters: Lux, Ezreal,
-Morgana, Blitzcrank, Xerath, Brand, Ahri. Casters are visual flavor —
-every projectile is a generic straight-line skillshot.
+```
+jukelab/
+├── packages/
+│   ├── game-core/   @jukelab/game-core — pure TypeScript game logic
+│   │   ├── src/     skill data, difficulty math, geometry, reaction
+│   │   │            sampling, spawn logic (zero runtime dependencies)
+│   │   └── tests/   vitest unit tests
+│   └── web/         @jukelab/web — the playable app
+│       ├── public/  favicon
+│       └── src/     Phaser scenes, React UI, Data Dragon loading
+├── .github/workflows/pages.yml   GitHub Pages deploy
+└── package.json     npm workspaces root
+```
+
+The web app renders with Phaser 3 and React + Tailwind CSS; all
+scoring, collision, difficulty and reaction rules live in game-core so
+they can be unit-tested without a browser.
 
 ## Development
 
-Requirements: Node 24+.
-
-```sh
-npm install
-npm run dev      # local dev server
-npm run build    # type-check + production build into dist/
-npm run preview  # serve the production build locally
+```bash
+npm install        # install all workspaces (run at the repo root)
+npm run dev        # build game-core, then start the Vite dev server
+npm test           # game-core unit tests (vitest)
+npm run build      # production build -> packages/web/dist
 ```
 
-The build is a static site. Deployment to GitHub Pages is automated by
-`.github/workflows/pages.yml` on every push to `master`.
+### Scripts
 
-## Tech
+| Script              | What it does                                  |
+| ------------------- | --------------------------------------------- |
+| `npm run dev`       | Build game-core and start the dev server      |
+| `npm run build`     | Build game-core, then the web production dist |
+| `npm run preview`   | Preview the production build locally          |
+| `npm test`          | Run the game-core unit tests                  |
+| `npm run typecheck` | Type-check both packages                      |
+| `npm run lint`      | ESLint over the whole repo                    |
+| `npm run format`    | Prettier over sources and tests               |
 
-- [Phaser](https://phaser.io) 3.90 for the game canvas (movement,
-  projectiles, particles)
-- React + TypeScript for the UI (menus, HUD, game-over screen), bridged
-  to Phaser through a small typed store
-- Tailwind CSS v4 for styling, Vite for bundling
-- Champion icons load at runtime from Riot's
-  [Data Dragon](https://developer.riotgames.com/docs/lol) CDN, with
-  generated fallback tokens when offline
-- All sound effects are synthesized with WebAudio — no audio files
+## Assets and licensing
 
-## License
-
-Code is MIT licensed (see [LICENSE](LICENSE)). jukelab is a free,
-noncommercial fan project and is not endorsed by Riot Games; champion
-artwork and names belong to Riot Games, Inc. and are loaded at runtime,
-not bundled. See [NOTICE.md](NOTICE.md).
+The source code is MIT-licensed (see LICENSE). This repository
+contains no Riot Games assets: champion icons, ability icons, splash
+art and the Flash icon are loaded at runtime from Riot's Data Dragon
+CDN, and the arena map and skill animations are original vector
+drawings. jukelab is a free, noncommercial fan project under Riot
+Games' "Legal Jibber Jabber" policy and is not endorsed by Riot Games
+(see NOTICE.md).
