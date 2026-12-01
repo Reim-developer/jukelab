@@ -130,6 +130,7 @@ export class BootScene extends Phaser.Scene {
 
     this.makeFistTexture();
     this.makeHookTexture();
+    this.makeParticleTextures();
 
     // Darkened edges over the arena.
     const vignette = this.textures.createCanvas('vignette', VIEW_W, VIEW_H);
@@ -256,6 +257,119 @@ export class BootScene extends Phaser.Scene {
       ctx.fill();
     }
     ct.refresh();
+  }
+
+  /**
+   * Small generated sprites for particle work: soft glow, hard dot,
+   * four-point sparkle, heart, flame blob, smoke puff and chain link.
+   * All drawn in code — the repo ships no image files for effects.
+   */
+  private makeParticleTextures(): void {
+    const radial = (key: string, size: number, stops: [number, string][]) => {
+      const ct = this.textures.createCanvas(key, size, size);
+      if (!ct) return;
+      const ctx = ct.getContext();
+      const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      for (const [at, color] of stops) grad.addColorStop(at, color);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+      ct.refresh();
+    };
+
+    // Wide soft halo for ground glows and charge convergence.
+    radial('glow', 64, [
+      [0, 'rgba(255,255,255,0.9)'],
+      [0.35, 'rgba(255,255,255,0.45)'],
+      [1, 'rgba(255,255,255,0)'],
+    ]);
+    // Small crisp dot for embers and electric sparks.
+    radial('dot', 16, [
+      [0, 'rgba(255,255,255,1)'],
+      [0.6, 'rgba(255,255,255,0.9)'],
+      [1, 'rgba(255,255,255,0)'],
+    ]);
+    // Blotchy smoke puff: overlapping soft blobs, uneven silhouette.
+    const smoke = this.textures.createCanvas('smoke', 48, 48);
+    if (smoke) {
+      const ctx = smoke.getContext();
+      const blobs: [number, number, number][] = [
+        [24, 24, 15],
+        [15, 27, 10],
+        [33, 26, 11],
+        [24, 16, 9],
+        [27, 33, 9],
+      ];
+      for (const [bx, by, br] of blobs) {
+        const grad = ctx.createRadialGradient(bx, by, 0, bx, by, br);
+        grad.addColorStop(0, 'rgba(255,255,255,0.55)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      smoke.refresh();
+    }
+
+    // Four-point sparkle star.
+    const sparkle = this.textures.createCanvas('sparkle', 32, 32);
+    if (sparkle) {
+      const ctx = sparkle.getContext();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(16, 0);
+      ctx.quadraticCurveTo(18.5, 13.5, 32, 16);
+      ctx.quadraticCurveTo(18.5, 18.5, 16, 32);
+      ctx.quadraticCurveTo(13.5, 18.5, 0, 16);
+      ctx.quadraticCurveTo(13.5, 13.5, 16, 0);
+      ctx.fill();
+      sparkle.refresh();
+    }
+
+    // Heart silhouette for Ahri's trail.
+    const heart = this.textures.createCanvas('heart', 32, 32);
+    if (heart) {
+      const ctx = heart.getContext();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(16, 28);
+      ctx.bezierCurveTo(4, 19, 2, 12, 5.5, 7.5);
+      ctx.bezierCurveTo(8.5, 3.5, 14.5, 4.5, 16, 9);
+      ctx.bezierCurveTo(17.5, 4.5, 23.5, 3.5, 26.5, 7.5);
+      ctx.bezierCurveTo(30, 12, 28, 19, 16, 28);
+      ctx.fill();
+      heart.refresh();
+    }
+
+    // Teardrop flame blob, bright at the base.
+    const flame = this.textures.createCanvas('flame', 32, 48);
+    if (flame) {
+      const ctx = flame.getContext();
+      const grad = ctx.createLinearGradient(0, 48, 0, 0);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.55, 'rgba(255,255,255,0.75)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(16, 0);
+      ctx.bezierCurveTo(24, 14, 27, 24, 24, 34);
+      ctx.bezierCurveTo(21, 43, 11, 43, 8, 34);
+      ctx.bezierCurveTo(5, 24, 9, 13, 16, 0);
+      ctx.fill();
+      flame.refresh();
+    }
+
+    // Oval chain link, drawn horizontally; rotated in-scene.
+    const link = this.textures.createCanvas('chainlink', 24, 14);
+    if (link) {
+      const ctx = link.getContext();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(12, 7, 9, 4.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      link.refresh();
+    }
   }
 
   private makeCircularToken(key: string, source: HTMLImageElement | HTMLCanvasElement): void {

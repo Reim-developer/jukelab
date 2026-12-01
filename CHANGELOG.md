@@ -3,6 +3,24 @@
 All notable changes to jukelab are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.1.0] - 2026-12-01
+
+### Changed
+
+- Animation and sound fidelity pass: every skill now carries
+  hand-drawn particle effects generated in code — Lux Q leaves golden
+  light motes and cages you in light bars, Ezreal Q sheds golden
+  sparkles, Morgana Q trails dark smoke and wraps you in turning
+  chain links, Blitzcrank Q and Thresh Q fly on chains of link
+  sprites (Thresh's drag pulses on each tug), Xerath W detonates as a
+  jagged lightning column, Brand W erupts as a pillar of flame with
+  embers, and Ahri Q trails pink hearts with a brighter return pass.
+  Casters gather converging charge particles while winding up.
+- Per-skill synthesized sounds: pitched cast whooshes, Xerath's
+  electric zap, Brand's fire swell, metallic hook clanks, root
+  chimes, and Ahri's return chime — all WebAudio synthesis, no audio
+  files.
+
 ## [2.0.1] - 2026-12-01
 
 ### Fixed

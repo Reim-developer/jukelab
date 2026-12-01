@@ -85,6 +85,14 @@ interface Caster {
   windup: Windup | null;
   telegraphBand: Phaser.GameObjects.Rectangle;
   telegraphLine: Phaser.GameObjects.Rectangle;
+  /** Converging charge particles during wind-up; null between casts. */
+  chargeEmitter: Phaser.GameObjects.Particles.ParticleEmitter | null;
+}
+
+/** A chain drawn as a base line plus pooled link sprites. */
+interface ChainVisual {
+  gfx: Phaser.GameObjects.Graphics;
+  links: Phaser.GameObjects.Image[];
 }
 
 interface Projectile {
@@ -93,7 +101,9 @@ interface Projectile {
   core: Phaser.GameObjects.Image;
   glow: Phaser.GameObjects.Image;
   emitter: Phaser.GameObjects.Particles.ParticleEmitter;
-  chain: Phaser.GameObjects.Graphics | null;
+  chain: ChainVisual | null;
+  /** Base glow display size, for pulse animation. */
+  glowSize: number;
   x: number;
   y: number;
   prevX: number;
@@ -121,17 +131,24 @@ interface PullState {
   total: number;
   anchorX: number;
   anchorY: number;
-  chain: Phaser.GameObjects.Graphics;
+  chain: ChainVisual;
   chainColor: number;
   linkColor: number;
+  /** Drag tug pulses already fired (Thresh's two steps). */
+  tug1: boolean;
+  tug2: boolean;
 }
 
 const DEPTH = {
   map: 0,
   shimmer: 1,
+  // Trails and charge particles sit BELOW telegraphs so effects can
+  // never hide a telegraph line or AoE circle.
+  trail: 4,
   telegraph: 5,
   chain: 7,
   projectile: 8,
+  impact: 9,
   caster: 10,
   player: 12,
   cage: 13,
@@ -176,6 +193,10 @@ export class ArenaScene extends Phaser.Scene {
   private casters: Caster[] = [];
   private projectiles: Projectile[] = [];
   private floaters: Phaser.GameObjects.Text[] = [];
+  /** Transient effect emitters, tracked so resets never leak them. */
+  private fxEmitters = new Set<Phaser.GameObjects.Particles.ParticleEmitter>();
+  /** Transient effect objects (lightning, ground glows) with tweens. */
+  private fxObjects = new Set<Phaser.GameObjects.GameObject>();
   private spawnPoints: SpawnPoint[] = [];
 
   private hp = MAX_HP;
@@ -547,15 +568,20 @@ export class ArenaScene extends Phaser.Scene {
     if (paused) {
       this.tweens.pauseAll();
       this.projectiles.forEach((p) => p.emitter.pause());
+      this.casters.forEach((c) => c.chargeEmitter?.pause());
+      this.fxEmitters.forEach((e) => e.pause());
     } else {
       this.tweens.resumeAll();
       this.projectiles.forEach((p) => p.emitter.resume());
+      this.casters.forEach((c) => c.chargeEmitter?.resume());
+      this.fxEmitters.forEach((e) => e.resume());
     }
   }
 
   private clearEntities(): void {
     for (const c of this.casters) {
       c.windup?.aoeGfx?.destroy();
+      this.destroyCharge(c);
       c.container.destroy();
       c.telegraphBand.destroy();
       c.telegraphLine.destroy();
@@ -565,8 +591,10 @@ export class ArenaScene extends Phaser.Scene {
     this.projectiles = [];
     for (const f of this.floaters) f.destroy();
     this.floaters = [];
+    for (const e of [...this.fxEmitters]) this.destroyFxEmitter(e);
+    for (const o of [...this.fxObjects]) this.destroyFxObject(o);
     if (this.pull) {
-      this.pull.chain.destroy();
+      this.destroyChain(this.pull.chain);
       this.pull = null;
     }
     this.rootT = 0;
@@ -579,10 +607,131 @@ export class ArenaScene extends Phaser.Scene {
   private destroyProjectileVisuals(p: Projectile): void {
     p.emitter.stopFollow();
     p.emitter.stop();
-    p.chain?.destroy();
+    if (p.chain) this.destroyChain(p.chain);
     p.core.destroy();
     p.glow.destroy();
-    this.time.delayedCall(350, () => p.emitter.destroy());
+    // Let the trail fade out, then destroy; tracked so a reset in the
+    // meantime cannot leak or double-destroy it.
+    this.fxEmitters.add(p.emitter);
+    this.time.delayedCall(400, () => this.destroyFxEmitter(p.emitter));
+  }
+
+  // ---- Transient FX bookkeeping ----
+
+  private destroyFxEmitter(e: Phaser.GameObjects.Particles.ParticleEmitter): void {
+    this.fxEmitters.delete(e);
+    if (e.active) e.destroy();
+  }
+
+  private destroyFxObject(o: Phaser.GameObjects.GameObject): void {
+    this.fxObjects.delete(o);
+    if (o.active) o.destroy();
+  }
+
+  /**
+   * One-shot particle burst that destroys itself after its particles
+   * die. Capped counts keep the arena readable and the frame cheap.
+   */
+  private burstFx(
+    texture: string,
+    x: number,
+    y: number,
+    count: number,
+    config: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig,
+    depth: number = DEPTH.impact,
+  ): void {
+    const emitter = this.add.particles(x, y, texture, { ...config, emitting: false });
+    emitter.setDepth(depth);
+    this.fxEmitters.add(emitter);
+    emitter.explode(count, x, y);
+    const lifespan = typeof config.lifespan === 'number' ? config.lifespan : 600;
+    this.time.delayedCall(lifespan + 120, () => this.destroyFxEmitter(emitter));
+  }
+
+  /** Expanding ring pulse (grab flash, drag tugs, Ahri turn-around). */
+  private ringPulse(x: number, y: number, color: number, maxRadius: number, duration = 320): void {
+    const ring = this.add
+      .circle(x, y, 6, 0x000000, 0)
+      .setStrokeStyle(3, color, 0.9)
+      .setDepth(DEPTH.impact);
+    this.fxObjects.add(ring);
+    this.tweens.add({
+      targets: ring,
+      scaleX: maxRadius / 6,
+      scaleY: maxRadius / 6,
+      alpha: 0,
+      duration,
+      ease: 'Cubic.easeOut',
+      onComplete: () => this.destroyFxObject(ring),
+    });
+  }
+
+  /** Soft ground glow that fades out (AoE detonations). */
+  private groundGlow(x: number, y: number, tint: number, size: number, duration = 650): void {
+    const glow = this.add
+      .image(x, y, 'glow')
+      .setTint(tint)
+      .setAlpha(0.55)
+      .setDisplaySize(size, size)
+      .setDepth(DEPTH.trail);
+    this.fxObjects.add(glow);
+    this.tweens.add({
+      targets: glow,
+      alpha: 0,
+      scaleX: glow.scaleX * 1.25,
+      scaleY: glow.scaleY * 1.25,
+      duration,
+      ease: 'Cubic.easeOut',
+      onComplete: () => this.destroyFxObject(glow),
+    });
+  }
+
+  // ---- Chains (Blitzcrank / Thresh) ----
+
+  private makeChain(): ChainVisual {
+    return { gfx: this.add.graphics().setDepth(DEPTH.chain), links: [] };
+  }
+
+  private destroyChain(chain: ChainVisual): void {
+    chain.gfx.destroy();
+    for (const link of chain.links) link.destroy();
+    chain.links = [];
+  }
+
+  private drawChain(
+    chain: ChainVisual,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    color: number,
+    linkColor: number,
+  ): void {
+    const gfx = chain.gfx;
+    gfx.clear();
+    gfx.lineStyle(3, color, 0.85);
+    gfx.lineBetween(x1, y1, x2, y2);
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const spacing = 15;
+    const needed = Math.max(0, Math.floor(dist / spacing) - 1);
+    while (chain.links.length < needed) {
+      const link = this.add.image(0, 0, 'chainlink').setDisplaySize(17, 10).setDepth(DEPTH.chain);
+      chain.links.push(link);
+    }
+    chain.links.forEach((link, i) => {
+      if (i >= needed) {
+        link.setVisible(false);
+        return;
+      }
+      const t = ((i + 1) * spacing) / dist;
+      link
+        .setPosition(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
+        // Alternate links twist 90 degrees, like a real chain.
+        .setRotation(angle + (i % 2 === 0 ? 0 : Math.PI / 2))
+        .setTint(linkColor)
+        .setVisible(true);
+    });
   }
 
   // ---- Main loop ----
@@ -722,18 +871,13 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private burst(x: number, y: number, tint: number): void {
-    const emitter = this.add.particles(x, y, 'spark', {
+    this.burstFx('spark', x, y, 14, {
       speed: { min: 40, max: 160 },
       lifespan: 320,
-      quantity: 14,
       scale: { start: 0.7, end: 0 },
       tint,
       blendMode: 'ADD',
-      emitting: false,
     });
-    emitter.setDepth(DEPTH.fx);
-    emitter.explode(14, x, y);
-    this.time.delayedCall(400, () => emitter.destroy());
   }
 
   // ---- Roots, pulls, drags ----
@@ -747,26 +891,32 @@ export class ArenaScene extends Phaser.Scene {
     }
     const x = this.player.x;
     const y = this.player.y;
+    const shimmer = 0.75 + 0.25 * Math.sin(this.elapsedMs * 0.02);
     if (this.rootKind === 'lux') {
-      // Golden light cage: vertical bars inside a ring.
-      g.lineStyle(3, 0xf5d76e, 0.95);
+      // Golden light cage: vertical bars capped by glowing rings.
+      g.lineStyle(3, 0xf5d76e, 0.95 * shimmer);
       for (let i = -2; i <= 2; i++) {
         g.lineBetween(x + i * 11, y - 26, x + i * 11, y + 26);
       }
-      g.lineStyle(2, 0xfff3c4, 0.85);
-      g.strokeEllipse(x, y, 58, 62);
+      g.lineStyle(2, 0xfff3c4, 0.9);
+      g.strokeEllipse(x, y - 26, 58, 16);
+      g.strokeEllipse(x, y + 26, 58, 16);
+      g.lineStyle(2, 0xfff3c4, 0.55);
+      g.strokeEllipse(x, y, 62, 66);
     } else {
-      // Morgana's dark chains: ring with crossed links.
-      g.lineStyle(3, 0x9b59b6, 0.95);
-      g.strokeCircle(x, y, 30);
+      // Morgana's dark chains: a slowly turning ring of links with
+      // crossed chains over the player.
       g.lineStyle(3, 0x7d3c98, 0.95);
       g.lineBetween(x - 24, y - 24, x + 24, y + 24);
       g.lineBetween(x + 24, y - 24, x - 24, y + 24);
-      g.lineStyle(2, 0xc39bd3, 0.9);
-      for (const t of [-0.5, 0, 0.5]) {
-        g.strokeCircle(x + t * 34, y + t * 34, 4);
-        g.strokeCircle(x - t * 34, y + t * 34, 4);
+      const turn = this.elapsedMs * 0.0022;
+      g.lineStyle(2, 0xc39bd3, 0.95 * shimmer);
+      for (let i = 0; i < 10; i++) {
+        const a = turn + (i / 10) * Math.PI * 2;
+        g.strokeCircle(x + Math.cos(a) * 31, y + Math.sin(a) * 31, 4.5);
       }
+      g.lineStyle(2, 0x9b59b6, 0.7);
+      g.strokeCircle(x, y, 31);
     }
     this.rootedText
       .setPosition(x, y - 46)
@@ -808,9 +958,11 @@ export class ArenaScene extends Phaser.Scene {
       total: kind === 'pull' ? 0.35 : 0.6,
       anchorX,
       anchorY,
-      chain: this.add.graphics().setDepth(DEPTH.chain),
+      chain: this.makeChain(),
       chainColor: kind === 'pull' ? 0xb8c4cc : 0x63e6be,
       linkColor: kind === 'pull' ? 0x8fa3ad : 0x2f9e77,
+      tug1: false,
+      tug2: false,
     };
     this.drawChain(
       this.pull.chain,
@@ -845,6 +997,16 @@ export class ArenaScene extends Phaser.Scene {
     );
     this.velX = 0;
     this.velY = 0;
+    // Thresh's drag tugs twice: pulse the chain at each step change.
+    if (pull.kind === 'drag') {
+      if (!pull.tug1 && k >= 0.42) {
+        pull.tug1 = true;
+        this.dragTug();
+      } else if (!pull.tug2 && k >= 0.55) {
+        pull.tug2 = true;
+        this.dragTug();
+      }
+    }
     this.drawChain(
       pull.chain,
       pull.anchorX,
@@ -855,30 +1017,21 @@ export class ArenaScene extends Phaser.Scene {
       pull.linkColor,
     );
     if (k >= 1) {
-      pull.chain.destroy();
+      this.destroyChain(pull.chain);
       this.pull = null;
     }
   }
 
-  private drawChain(
-    gfx: Phaser.GameObjects.Graphics,
-    x1: number,
-    y1: number,
-    x2: number,
-    y2: number,
-    color: number,
-    linkColor: number,
-  ): void {
-    gfx.clear();
-    gfx.lineStyle(3, color, 0.9);
-    gfx.lineBetween(x1, y1, x2, y2);
-    const dist = Math.hypot(x2 - x1, y2 - y1);
-    const links = Math.floor(dist / 16);
-    gfx.lineStyle(2, linkColor, 0.9);
-    for (let i = 1; i < links; i++) {
-      const t = i / links;
-      gfx.strokeCircle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 3.5);
-    }
+  private dragTug(): void {
+    audio.tug();
+    this.ringPulse(this.player.x, this.player.y, 0x63e6be, 44, 260);
+    this.burstFx('spark', this.player.x, this.player.y, 8, {
+      speed: { min: 30, max: 110 },
+      lifespan: 260,
+      scale: { start: 0.45, end: 0 },
+      tint: [0x63e6be, 0x9ff5d2],
+      blendMode: 'ADD',
+    });
   }
 
   // ---- Casters ----
@@ -975,6 +1128,7 @@ export class ArenaScene extends Phaser.Scene {
       windup: null,
       telegraphBand: band,
       telegraphLine: line,
+      chargeEmitter: null,
     };
     this.casters.push(caster);
 
@@ -1000,6 +1154,50 @@ export class ArenaScene extends Phaser.Scene {
     caster.spellIcon.setVisible(false);
     caster.glow.setAlpha(0);
     caster.img.setScale(1);
+    this.destroyCharge(caster);
+  }
+
+  private destroyCharge(caster: Caster): void {
+    if (!caster.chargeEmitter) return;
+    const emitter = caster.chargeEmitter;
+    caster.chargeEmitter = null;
+    emitter.stop();
+    this.fxEmitters.add(emitter);
+    this.time.delayedCall(300, () => this.destroyFxEmitter(emitter));
+  }
+
+  /**
+   * Charge particles converge into the caster during wind-up, in the
+   * skill's color. They render below the telegraph layer so the cast
+   * indicator always stays readable.
+   */
+  private startCharge(caster: Caster): void {
+    const skill = caster.skill;
+    const cx = caster.container.x;
+    const cy = caster.container.y;
+    const texture = skill.id === 'MorganaQ' ? 'smoke' : skill.id === 'AhriQ' ? 'heart' : 'spark';
+    const emitter = this.add.particles(cx, cy, texture, {
+      emitZone: new Phaser.GameObjects.Particles.Zones.RandomZone({
+        getRandomPoint: (point) => {
+          const a = Math.random() * Math.PI * 2;
+          const r = 52 * Math.sqrt(Math.random());
+          point.x = Math.cos(a) * r;
+          point.y = Math.sin(a) * r;
+        },
+      }),
+      moveToX: { onEmit: () => cx },
+      moveToY: { onEmit: () => cy },
+      lifespan: { min: 180, max: 320 },
+      quantity: 1,
+      frequency: 26,
+      maxParticles: 42,
+      scale: { start: 0.5, end: 0.05 },
+      alpha: { start: 0.85, end: 0.2 },
+      tint: [skill.glowColor, skill.color],
+      blendMode: skill.id === 'MorganaQ' ? 'NORMAL' : 'ADD',
+    });
+    emitter.setDepth(DEPTH.trail);
+    caster.chargeEmitter = emitter;
   }
 
   private hasLiveProjectile(caster: Caster): boolean {
@@ -1081,7 +1279,8 @@ export class ArenaScene extends Phaser.Scene {
     caster.spellBorder.setVisible(true);
     caster.spellIcon.setVisible(true);
     caster.glow.setFillStyle(skill.color, 1).setAlpha(0.12);
-    audio.cast(skill.castPitch);
+    audio.castSkill(skill.id, skill.castPitch);
+    this.startCharge(caster);
 
     if (skill.kind === 'aoe') {
       const delayMs = windupMs(skill.delay ?? 0.6, this.diff, this.tier);
@@ -1198,6 +1397,7 @@ export class ArenaScene extends Phaser.Scene {
       glow: visuals.glow,
       emitter: visuals.emitter,
       chain: visuals.chain,
+      glowSize: visuals.glowSize,
       x,
       y,
       prevX: x,
@@ -1214,7 +1414,7 @@ export class ArenaScene extends Phaser.Scene {
       reactionId: w.reactionId,
       traveled: 0,
     });
-    audio.whoosh();
+    audio.whooshSkill(skill.id);
   }
 
   private spawnProjectileVisuals(
@@ -1226,17 +1426,19 @@ export class ArenaScene extends Phaser.Scene {
     core: Phaser.GameObjects.Image;
     glow: Phaser.GameObjects.Image;
     emitter: Phaser.GameObjects.Particles.ParticleEmitter;
-    chain: Phaser.GameObjects.Graphics | null;
+    chain: ChainVisual | null;
+    glowSize: number;
   } {
     const isFist = skill.id === 'BlitzcrankQ';
     const isHook = skill.id === 'ThreshQ';
     const isBolt = skill.id === 'EzrealQ';
 
+    const glowSize = skill.width * (isBolt ? 1.6 : 2.3);
     const glow = this.add
-      .image(x, y, 'spark')
+      .image(x, y, 'glow')
       .setTint(skill.glowColor)
-      .setAlpha(0.5)
-      .setDisplaySize(isBolt ? skill.width * 1.3 : skill.width * 1.9, skill.width * 1.9)
+      .setAlpha(0.55)
+      .setDisplaySize(isBolt ? skill.width * 2.0 : glowSize, glowSize)
       .setDepth(DEPTH.projectile);
 
     let core: Phaser.GameObjects.Image;
@@ -1262,77 +1464,138 @@ export class ArenaScene extends Phaser.Scene {
         .setDepth(DEPTH.projectile);
     }
 
-    const emitter = this.add.particles(x, y, 'spark', this.trailConfig(skill));
-    emitter.setDepth(DEPTH.projectile);
+    const style = this.trailStyle(skill, false);
+    const emitter = this.add.particles(x, y, style.texture, style.config);
+    emitter.setDepth(DEPTH.trail);
     emitter.startFollow(core);
 
-    const chain = skill.pull || skill.drag ? this.add.graphics().setDepth(DEPTH.chain) : null;
+    const chain = skill.pull || skill.drag ? this.makeChain() : null;
 
-    return { core, glow, emitter, chain };
+    return { core, glow, emitter, chain, glowSize };
   }
 
-  private trailConfig(skill: SkillDef): Phaser.Types.GameObjects.Particles.ParticleEmitterConfig {
+  /**
+   * Per-skill trail look. All trails render below the telegraph layer
+   * and are particle-capped, so they never hide a cast indicator.
+   */
+  private trailStyle(
+    skill: SkillDef,
+    returning: boolean,
+  ): { texture: string; config: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig } {
     switch (skill.id) {
-      case 'MorganaQ':
-        // Slow, fat, wispy dark trail.
+      case 'LuxQ':
+        // Golden light motes drifting off the orb.
         return {
-          speed: { min: 5, max: 25 },
-          lifespan: 520,
-          quantity: 1,
-          frequency: 30,
-          scale: { start: 0.9, end: 0 },
-          tint: skill.glowColor,
-          blendMode: 'ADD',
+          texture: 'spark',
+          config: {
+            speed: { min: 5, max: 35 },
+            lifespan: 400,
+            quantity: 1,
+            frequency: 16,
+            maxParticles: 48,
+            scale: { start: 0.6, end: 0 },
+            alpha: { start: 0.85, end: 0 },
+            tint: [0xfff3c4, 0xf5d76e],
+            blendMode: 'ADD',
+          },
+        };
+      case 'MorganaQ':
+        // Dark smoke that grows and curls upward; normal blending so
+        // it reads as shadow, not light.
+        return {
+          texture: 'smoke',
+          config: {
+            speed: { min: 5, max: 22 },
+            lifespan: 680,
+            quantity: 1,
+            frequency: 34,
+            maxParticles: 34,
+            scale: { start: 0.7, end: 1.5 },
+            alpha: { start: 0.5, end: 0 },
+            tint: [0x4a235a, 0x7d3c98, 0x9b59b6],
+            gravityY: -24,
+            blendMode: 'NORMAL',
+          },
         };
       case 'EzrealQ':
+        // Fast golden sparkles shedding off the bolt.
         return {
-          speed: { min: 5, max: 30 },
-          lifespan: 180,
-          quantity: 1,
-          frequency: 16,
-          scale: { start: 0.35, end: 0 },
-          tint: skill.color,
-          blendMode: 'ADD',
+          texture: 'sparkle',
+          config: {
+            speed: { min: 5, max: 40 },
+            lifespan: 210,
+            quantity: 1,
+            frequency: 12,
+            maxParticles: 40,
+            scale: { start: 0.5, end: 0 },
+            alpha: { start: 0.9, end: 0 },
+            rotate: { min: 0, max: 360 },
+            tint: [0xffd24a, 0xfff3c4],
+            blendMode: 'ADD',
+          },
         };
       case 'AhriQ':
+        // Pink hearts; the return pass burns brighter and denser.
         return {
-          speed: { min: 5, max: 35 },
-          lifespan: 320,
-          quantity: 1,
-          frequency: 20,
-          scale: { start: 0.5, end: 0 },
-          tint: [0xff9ad5, 0x7ab8ff],
-          blendMode: 'ADD',
+          texture: 'heart',
+          config: {
+            speed: { min: 5, max: 30 },
+            lifespan: returning ? 460 : 380,
+            quantity: 1,
+            frequency: returning ? 14 : 24,
+            maxParticles: returning ? 52 : 36,
+            scale: { start: returning ? 0.6 : 0.5, end: 0 },
+            alpha: { start: 0.9, end: 0 },
+            rotate: { min: -30, max: 30 },
+            tint: returning ? [0xffffff, 0xffc2e2, 0xff9ad5] : [0xff9ad5, 0xff6fb5],
+            blendMode: 'ADD',
+          },
         };
       case 'BlitzcrankQ':
         return {
-          speed: { min: 10, max: 50 },
-          lifespan: 200,
-          quantity: 1,
-          frequency: 20,
-          scale: { start: 0.3, end: 0 },
-          tint: skill.glowColor,
-          blendMode: 'ADD',
+          texture: 'spark',
+          config: {
+            speed: { min: 10, max: 50 },
+            lifespan: 200,
+            quantity: 1,
+            frequency: 20,
+            maxParticles: 28,
+            scale: { start: 0.3, end: 0 },
+            alpha: { start: 0.8, end: 0 },
+            tint: skill.glowColor,
+            blendMode: 'ADD',
+          },
         };
       case 'ThreshQ':
+        // Spectral wisps trailing the hook.
         return {
-          speed: { min: 5, max: 30 },
-          lifespan: 340,
-          quantity: 1,
-          frequency: 24,
-          scale: { start: 0.45, end: 0 },
-          tint: skill.glowColor,
-          blendMode: 'ADD',
+          texture: 'spark',
+          config: {
+            speed: { min: 5, max: 28 },
+            lifespan: 380,
+            quantity: 1,
+            frequency: 22,
+            maxParticles: 36,
+            scale: { start: 0.5, end: 0 },
+            alpha: { start: 0.75, end: 0 },
+            tint: [0x63e6be, 0x9ff5d2],
+            blendMode: 'ADD',
+          },
         };
       default:
         return {
-          speed: { min: 5, max: 40 },
-          lifespan: 300,
-          quantity: 1,
-          frequency: 22,
-          scale: { start: 0.5, end: 0 },
-          tint: skill.glowColor,
-          blendMode: 'ADD',
+          texture: 'spark',
+          config: {
+            speed: { min: 5, max: 40 },
+            lifespan: 300,
+            quantity: 1,
+            frequency: 22,
+            maxParticles: 36,
+            scale: { start: 0.5, end: 0 },
+            alpha: { start: 0.8, end: 0 },
+            tint: skill.glowColor,
+            blendMode: 'ADD',
+          },
         };
     }
   }
@@ -1378,26 +1641,120 @@ export class ArenaScene extends Phaser.Scene {
       onComplete: () => ring.destroy(),
     });
     if (skill.id === 'BrandW') {
-      const flames = this.add.particles(w.aimX, w.aimY, 'spark', {
-        angle: { min: 240, max: 300 },
-        speed: { min: 80, max: 230 },
-        lifespan: 520,
-        quantity: 26,
-        scale: { start: 0.9, end: 0 },
-        tint: [0xffb36b, 0xe74c3c, 0xf39c12],
-        blendMode: 'ADD',
-        emitting: false,
-      });
-      flames.setDepth(DEPTH.fx);
-      flames.explode(26, w.aimX, w.aimY);
-      this.time.delayedCall(600, () => flames.destroy());
+      this.brandPillar(w.aimX, w.aimY, radius);
+      audio.fireBlast();
     } else {
-      this.burst(w.aimX, w.aimY, 0xbfe6ff);
-      this.burst(w.aimX, w.aimY, skill.glowColor);
+      this.xerathBolt(w.aimX, w.aimY, radius);
+      audio.zap();
     }
-    audio.blast();
     this.cameras.main.shake(70, 0.002);
     w.aoeGfx?.destroy();
+  }
+
+  /** Brand W: a pillar of rising flames with embers and ground glow. */
+  private brandPillar(x: number, y: number, radius: number): void {
+    this.groundGlow(x, y, 0xe67e22, radius * 2.6, 750);
+    const flames = this.add.particles(x, y + radius * 0.35, 'flame', {
+      emitZone: new Phaser.GameObjects.Particles.Zones.RandomZone({
+        getRandomPoint: (point) => {
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random());
+          point.x = Math.cos(a) * r * radius * 0.75;
+          point.y = Math.sin(a) * r * 7;
+        },
+      }),
+      angle: { min: 258, max: 282 },
+      speed: { min: 130, max: 270 },
+      lifespan: { min: 500, max: 850 },
+      quantity: 2,
+      frequency: 14,
+      maxParticles: 70,
+      scale: { start: 0.95, end: 0.08 },
+      alpha: { start: 0.95, end: 0 },
+      tint: [0xffe08a, 0xff9f43, 0xe74c3c, 0xc0392b],
+      gravityY: -170,
+      blendMode: 'ADD',
+    });
+    flames.setDepth(DEPTH.impact);
+    this.fxEmitters.add(flames);
+    this.time.delayedCall(430, () => flames.stop());
+    this.time.delayedCall(1400, () => this.destroyFxEmitter(flames));
+    // Ember sparks kicked outward from the base.
+    this.burstFx('dot', x, y, 18, {
+      angle: { min: 200, max: 340 },
+      speed: { min: 90, max: 280 },
+      lifespan: 550,
+      scale: { start: 0.9, end: 0 },
+      tint: [0xffd24a, 0xff9f43, 0xe74c3c],
+      gravityY: 260,
+      blendMode: 'ADD',
+    });
+  }
+
+  /** Xerath W: a jagged lightning column with electric sparks. */
+  private xerathBolt(x: number, y: number, radius: number): void {
+    this.groundGlow(x, y, 0x3498db, radius * 2.6, 600);
+    const bolt = this.add.graphics().setDepth(DEPTH.impact);
+    this.fxObjects.add(bolt);
+    const topY = Math.max(6, y - 270);
+    const drawBolt = (alpha: number) => {
+      bolt.clear();
+      const segments = 9;
+      const pts: { x: number; y: number }[] = [];
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        pts.push({
+          x: x + (i === 0 || i === segments ? 0 : rand(-16, 16) * (1 - t * 0.5)),
+          y: topY + (y - topY) * t,
+        });
+      }
+      // Outer glow pass, then a bright core; brighter near the ground.
+      bolt.lineStyle(7, 0x3498db, 0.35 * alpha);
+      bolt.strokePoints(pts, false);
+      bolt.lineStyle(3, 0xbfe6ff, 0.95 * alpha);
+      bolt.strokePoints(pts, false);
+      bolt.lineStyle(1.5, 0xffffff, alpha);
+      bolt.strokePoints(pts.slice(4), false);
+      // Two side branches off the main column.
+      for (const from of [3, 6]) {
+        const base = pts[from]!;
+        const dir = from === 3 ? -1 : 1;
+        bolt.lineStyle(2, 0xbfe6ff, 0.7 * alpha);
+        bolt.lineBetween(base.x, base.y, base.x + dir * rand(24, 44), base.y + rand(20, 38));
+      }
+      // Ground flash core.
+      bolt.fillStyle(0xffffff, 0.85 * alpha);
+      bolt.fillEllipse(x, y, radius * 0.9, radius * 0.34);
+      bolt.fillStyle(0xbfe6ff, 0.4 * alpha);
+      bolt.fillEllipse(x, y, radius * 1.5, radius * 0.55);
+    };
+    const state = { a: 1 };
+    drawBolt(1);
+    this.tweens.add({
+      targets: state,
+      a: 0,
+      duration: 240,
+      ease: 'Cubic.easeOut',
+      onUpdate: () => drawBolt(state.a * rand(0.7, 1)),
+      onComplete: () => this.destroyFxObject(bolt),
+    });
+    this.burstFx('sparkle', x, y, 16, {
+      speed: { min: 60, max: 240 },
+      lifespan: 320,
+      scale: { start: 0.55, end: 0 },
+      rotate: { min: 0, max: 360 },
+      tint: [0xbfe6ff, 0xffffff, 0x3498db],
+      blendMode: 'ADD',
+    });
+    this.burstFx('dot', x, y, 14, {
+      angle: { min: 230, max: 310 },
+      speed: { min: 120, max: 300 },
+      lifespan: 380,
+      scale: { start: 0.8, end: 0 },
+      tint: [0xbfe6ff, 0xffffff],
+      gravityY: 200,
+      blendMode: 'ADD',
+    });
   }
 
   // ---- Projectiles, hits, jukes ----
@@ -1426,6 +1783,13 @@ export class ArenaScene extends Phaser.Scene {
       p.traveled += p.speed * dt;
       p.core.setPosition(p.x, p.y);
       p.glow.setPosition(p.x, p.y);
+      // Orb glows breathe; the bolt flickers.
+      const pulse = 1 + 0.13 * Math.sin(this.elapsedMs * 0.02 + p.traveled * 0.02);
+      const gw = p.skill.id === 'EzrealQ' ? p.glowSize * 1.25 : p.glowSize;
+      p.glow.setDisplaySize(gw * pulse, p.glowSize * pulse);
+      if (p.skill.id === 'EzrealQ') {
+        p.core.setAlpha(0.85 + 0.15 * Math.sin(this.elapsedMs * 0.09));
+      }
       if (p.chain) {
         const isPull = p.skill.pull === true;
         this.drawChain(
@@ -1463,6 +1827,7 @@ export class ArenaScene extends Phaser.Scene {
         if (p.skill.returns) {
           p.phase = 'return';
           p.passHit = false;
+          this.startAhriReturn(p);
         } else {
           this.finishProjectile(p);
           this.removeProjectile(p);
@@ -1471,11 +1836,88 @@ export class ArenaScene extends Phaser.Scene {
     }
   }
 
+  /** Ahri's orb turns back brighter, with a pulse at the turn point. */
+  private startAhriReturn(p: Projectile): void {
+    audio.ahriReturn();
+    this.ringPulse(p.x, p.y, 0xff9ad5, 52, 340);
+    this.burstFx('heart', p.x, p.y, 10, {
+      speed: { min: 30, max: 120 },
+      lifespan: 420,
+      scale: { start: 0.55, end: 0 },
+      rotate: { min: -40, max: 40 },
+      tint: [0xffffff, 0xffc2e2, 0xff9ad5],
+      blendMode: 'ADD',
+    });
+    p.core.setTint(0xfff0f8);
+    p.glow.setTint(0xff9ad5).setAlpha(0.75);
+    // Swap in the denser, brighter return trail.
+    p.emitter.stopFollow();
+    p.emitter.stop();
+    this.fxEmitters.add(p.emitter);
+    this.time.delayedCall(400, () => this.destroyFxEmitter(p.emitter));
+    const style = this.trailStyle(p.skill, true);
+    p.emitter = this.add.particles(p.x, p.y, style.texture, style.config);
+    p.emitter.setDepth(DEPTH.trail);
+    p.emitter.startFollow(p.core);
+    if (store.phase === 'paused') p.emitter.pause();
+  }
+
+  /** Small dissipating burst where a projectile ends or connects. */
+  private endBurst(p: Projectile): void {
+    const skill = p.skill;
+    switch (skill.id) {
+      case 'LuxQ':
+        this.burstFx('sparkle', p.x, p.y, 12, {
+          speed: { min: 40, max: 150 },
+          lifespan: 340,
+          scale: { start: 0.55, end: 0 },
+          rotate: { min: 0, max: 360 },
+          tint: [0xfff3c4, 0xf5d76e],
+          blendMode: 'ADD',
+        });
+        break;
+      case 'EzrealQ':
+        this.burstFx('sparkle', p.x, p.y, 10, {
+          speed: { min: 50, max: 180 },
+          lifespan: 260,
+          scale: { start: 0.5, end: 0 },
+          rotate: { min: 0, max: 360 },
+          tint: [0xffd24a, 0xfff3c4],
+          blendMode: 'ADD',
+        });
+        break;
+      case 'MorganaQ':
+        this.burstFx('smoke', p.x, p.y, 10, {
+          speed: { min: 20, max: 80 },
+          lifespan: 520,
+          scale: { start: 0.8, end: 1.6 },
+          alpha: { start: 0.55, end: 0 },
+          tint: [0x4a235a, 0x7d3c98],
+          gravityY: -20,
+          blendMode: 'NORMAL',
+        });
+        break;
+      case 'AhriQ':
+        this.burstFx('heart', p.x, p.y, 8, {
+          speed: { min: 30, max: 110 },
+          lifespan: 380,
+          scale: { start: 0.5, end: 0 },
+          rotate: { min: -40, max: 40 },
+          tint: [0xff9ad5, 0xffc2e2],
+          blendMode: 'ADD',
+        });
+        break;
+      default:
+        this.burst(p.x, p.y, skill.glowColor);
+    }
+  }
+
   private removeProjectile(p: Projectile): void {
     // gameOver() sweeps all projectiles mid-loop; guard against a
     // second removal of the same projectile.
     if (!this.projectiles.includes(p)) return;
     this.sampler.drop(p.reactionId);
+    this.endBurst(p);
     this.destroyProjectileVisuals(p);
     this.projectiles = this.projectiles.filter((q) => q !== p);
   }
@@ -1503,7 +1945,7 @@ export class ArenaScene extends Phaser.Scene {
     audio.hit();
     this.cameras.main.flash(120, 170, 30, 40);
     this.cameras.main.shake(120, 0.004);
-    this.burst(this.player.x, this.player.y, skill.color);
+    this.impactBurst(skill);
     this.syncHud();
     if (this.hp <= 0) {
       this.gameOver();
@@ -1515,13 +1957,85 @@ export class ArenaScene extends Phaser.Scene {
       this.moveTarget = null;
       this.velX = 0;
       this.velY = 0;
-      audio.root();
+      audio.rootChime(this.rootKind);
     } else if (skill.pull) {
+      audio.clank();
       audio.pull();
+      this.ringPulse(this.player.x, this.player.y, 0xd7dde3, 50, 300);
       this.startPull('pull', caster);
     } else if (skill.drag) {
+      audio.clank();
       audio.pull();
+      this.ringPulse(this.player.x, this.player.y, 0x63e6be, 50, 300);
       this.startPull('drag', caster);
+    }
+  }
+
+  /** Impact burst in the skill's own colors at the player. */
+  private impactBurst(skill: SkillDef): void {
+    const x = this.player.x;
+    const y = this.player.y;
+    switch (skill.id) {
+      case 'LuxQ':
+        this.burstFx('sparkle', x, y, 16, {
+          speed: { min: 50, max: 190 },
+          lifespan: 380,
+          scale: { start: 0.6, end: 0 },
+          rotate: { min: 0, max: 360 },
+          tint: [0xfff3c4, 0xf5d76e],
+          blendMode: 'ADD',
+        });
+        this.ringPulse(x, y, 0xf5d76e, 56, 340);
+        break;
+      case 'MorganaQ':
+        this.burstFx('smoke', x, y, 12, {
+          speed: { min: 30, max: 110 },
+          lifespan: 560,
+          scale: { start: 0.9, end: 1.7 },
+          alpha: { start: 0.6, end: 0 },
+          tint: [0x4a235a, 0x7d3c98, 0xc39bd3],
+          gravityY: -20,
+          blendMode: 'NORMAL',
+        });
+        this.ringPulse(x, y, 0x9b59b6, 56, 340);
+        break;
+      case 'BlitzcrankQ':
+        // Metallic flash as the fist connects.
+        this.burstFx('sparkle', x, y, 14, {
+          speed: { min: 60, max: 220 },
+          lifespan: 280,
+          scale: { start: 0.55, end: 0 },
+          rotate: { min: 0, max: 360 },
+          tint: [0xffffff, 0xd7dde3, 0xe67e22],
+          blendMode: 'ADD',
+        });
+        break;
+      case 'ThreshQ':
+        this.burstFx('spark', x, y, 14, {
+          speed: { min: 50, max: 180 },
+          lifespan: 340,
+          scale: { start: 0.55, end: 0 },
+          tint: [0x63e6be, 0x9ff5d2],
+          blendMode: 'ADD',
+        });
+        break;
+      case 'AhriQ':
+        this.burstFx('heart', x, y, 12, {
+          speed: { min: 40, max: 150 },
+          lifespan: 420,
+          scale: { start: 0.55, end: 0 },
+          rotate: { min: -40, max: 40 },
+          tint: [0xff9ad5, 0xffc2e2],
+          blendMode: 'ADD',
+        });
+        break;
+      case 'XerathW':
+      case 'BrandW':
+        // The detonation itself carries the visuals.
+        this.burst(x, y, skill.color);
+        break;
+      default:
+        this.burst(x, y, skill.color);
     }
   }
 
@@ -1572,7 +2086,7 @@ export class ArenaScene extends Phaser.Scene {
     this.comboT = null;
     this.comboFrom = null;
     if (this.pull) {
-      this.pull.chain.destroy();
+      this.destroyChain(this.pull.chain);
       this.pull = null;
     }
     this.rootT = 0;

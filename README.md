@@ -37,6 +37,10 @@ Each caster throws only its signature skill, with its real effect:
 | Brand       | W Pillar of Flame | Ground AoE, 0.55s delay                  |
 | Ahri        | Q Orb of Deception | Flies out and back; can hit on each pass |
 
+Skill effects are hand-drawn particles generated in code — light
+motes, smoke, chain links, lightning, flame and hearts — with
+synthesized per-skill sounds.
+
 ## The arena and the ramp
 
 The arena is a hand-drawn, Summoner's-Rift-inspired mid lane: a stone
