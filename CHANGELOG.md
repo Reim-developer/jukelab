@@ -3,6 +3,25 @@
 All notable changes to jukelab are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.3.0] - 2026-12-01
+
+### Added
+
+- Ambush mode: a second way to play, chosen on the menu next to
+  Trainer. You start in the arena and enemy champions ambush at
+  random — a red danger ping marks where the next one arrives about
+  a second ahead, each ambusher casts for 6-12 seconds then leaves,
+  and the pressure (spawn rate and concurrency) grows the longer
+  you survive. You have 100 HP with per-skill damage (10-35, Xerath
+  W hits harder in the center), health regen after 5s untouched,
+  floating damage numbers, and no Flash — dodging is movement-only.
+  LoL-style pings (missing "?", danger, on-my-way, assist, retreat)
+  appear near you with their sounds, including occasional "?" spam
+  bursts; only the danger ping carries real information. Best
+  scores are tracked separately per mode, and the Ambush game-over
+  screen breaks down damage taken by skill. Trainer mode is
+  unchanged.
+
 ## [2.2.1] - 2026-12-01
 
 ### Fixed

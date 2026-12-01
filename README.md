@@ -13,8 +13,8 @@ the one you cannot walk away from.
 - **F** — Flash toward the cursor (300s cooldown, once per run in
   practice).
 - **Space** — stop. **Esc** — pause. **M** — mute.
-- You have 5 HP. Each skill that connects costs 1 HP and grants 0.6s
-  of invulnerability.
+- In Trainer you have 5 HP; each skill that connects costs 1 HP and
+  grants 0.6s of invulnerability (Ambush uses 100 HP — see Modes).
 - Dodge cleanly for +50, thread a near miss for a **JUKE!** +150, and
   earn +10 per second survived.
 - Your reaction time is measured from the moment a telegraph appears
@@ -34,6 +34,18 @@ Each caster throws only its signature skill, with its real effect:
 | Xerath      | W Eye of Destruction | Ground AoE, 0.75s delay               |
 | Brand       | W Pillar of Flame | Ground AoE, 0.55s delay                  |
 | Ahri        | Q Orb of Deception | Flies out and back; can hit on each pass |
+
+## Modes
+
+- **Trainer** — the structured ramp above: 5 HP, Flash on a 300s
+  cooldown, casters joining tier by tier.
+- **Ambush** — you start in the arena and enemy champions gank at
+  random. A red danger ping marks where the next one arrives about
+  a second ahead; each ambusher casts for a few seconds, then
+  leaves. You have 100 HP, every skill deals its own damage
+  (10-35), health regenerates after 5s untouched, and there is no
+  Flash. Expect LoL-style pings near you — including the occasional
+  "?" spam — while you dodge.
 
 ## The arena and the ramp
 
